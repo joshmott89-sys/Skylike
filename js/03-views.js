@@ -165,6 +165,32 @@ function smartFill(f) {
   inp.dataset.parsed = inp.value;
   const h = f.querySelector('.smarthint'); if (h) { h.hidden = !done.length; h.innerHTML = done.length ? icon('sparkle', 'xs') + ' Filled in: ' + esc(done.join(' · ')) : ''; }
 }
+/* After the quick fill, the AI reads the whole sentence and tidies the form: a short title, the right day and times,
+   who it's for and where. Anything the person has changed in the meantime is left alone. */
+async function aiTidyEvent(f, raw) {
+  if (!f || !S.aiOn || (DEMO && !window._aiTest) || !raw || raw.length < 6) return;
+  const touched = new Set(); f.addEventListener('input', e => e.target.name && touched.add(e.target.name)); f.addEventListener('change', e => e.target.name && e.isTrusted && touched.add(e.target.name));
+  const h = f.querySelector('.smarthint'), was = h ? h.innerHTML : '';
+  if (h) { h.hidden = false; h.innerHTML = icon('sparkle', 'xs') + ' Tidying it up…'; }
+  const k = dayKey(new Date());
+  const r = await callAI({action: 'event_parse', today: k, weekday: fmtDay(k, {weekday: 'long'}), people: S.members.map(m => m.name),
+    text: raw + '\n(The title must be 2 to 5 words saying just what it is, e.g. "Stump grinder" or "Dentist". Leave the day, time, people and place out of the title.)'}).catch(() => ({}));
+  if (!document.body.contains(f)) return;
+  const e = (r.events || []).find(x => x && x.title && /^\d{4}-\d{2}-\d{2}$/.test(x.date || ''));
+  if (!e) { if (h) { h.innerHTML = was; h.hidden = !was; } return; }
+  const set = (name, v) => { if (v == null || v === '' || touched.has(name) || !f[name]) return false; f[name].value = v; return true; }, done = [];
+  let title = String(e.title).trim(); const P = parseEventText(title); if (P.title && P.title.length >= 3 && P.title.length < title.length) title = P.title;
+  if (set('title', title.slice(0, 120))) { f.title.dataset.parsed = f.title.value; done.push('title'); }
+  if (set('day', e.date)) done.push(fmtDay(e.date, {weekday: 'short', day: 'numeric', month: 'short'}));
+  const allDay = !!e.all_day && !e.start;
+  if (!touched.has('allday') && f.allday) { f.allday.checked = allDay; const tm = f.querySelector('.evtimes'); if (tm) tm.hidden = allDay; const lst = f.querySelector('.evlast'); if (lst) lst.hidden = !allDay; }
+  if (!allDay && /^\d{2}:\d{2}$/.test(e.start || '')) { set('start', e.start); if (f.start) f.start.dataset.prev = e.start; const end = /^\d{2}:\d{2}$/.test(e.end || '') ? e.end : (m => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'))(+e.start.slice(0, 2) * 60 + +e.start.slice(3) + 60); set('end', end); done.push(fmtHM(e.start) + (e.end ? '–' + fmtHM(e.end) : '')); }
+  if (allDay && e.last_date && e.last_date > e.date && f.lastday && !touched.has('lastday')) f.lastday.value = e.last_date;
+  if (set('location', String(e.location || '').slice(0, 120))) done.push(e.location);
+  if (e.who && f.who && !touched.has('who')) { const m = S.members.find(x => x.name.toLowerCase() === String(e.who).toLowerCase()); if (m) { const w = f.querySelector('.evwho'); if (w) w.hidden = false; f.who.value = m.id; f.querySelectorAll('[data-act="who-tog"]').forEach(b => { const on = b.dataset.m === m.id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); done.push(m.name); } }
+  if (set('notes', String(e.notes || '').slice(0, 300))) done.push('notes');
+  if (h) { h.hidden = !done.length; h.innerHTML = done.length ? icon('sparkle', 'xs') + ' Tidied up: ' + esc(done.filter(x => x !== 'title').join(' · ') || 'title') : ''; }
+}
 /* The "Is this a regular event?" scheduler in the event form. */
 function repeatBlock(e, day, pre) {
   const row = e && e.local ? e.row : null, R = (row && row.repeat) || pre.repeat || null, wd = weekdayOfKey(day);
@@ -253,11 +279,13 @@ async function readEvents(payload, fallbackText) {
   if (!S.aiOn) { if (fallbackText) { S._evDraft = {title: fallbackText.slice(0, 120)}; return eventForm(null); } return toast('Turn on the AI helper first (Settings → Kitchen).', 4000); }
   sheet(`<div class="reading"><div class="spin" aria-hidden="true"></div><h2>Reading it…</h2><p class="help">Looking for dates, times and places.</p></div>`, {focus: false});
   const now = new Date(), k = dayKey(now);
-  const r = await callAI(Object.assign({action: 'event_parse', today: k, weekday: fmtDay(k, {weekday: 'long'}), people: S.members.map(m => m.name)}, payload));
+  const hint = '\n(Each title must be 2 to 5 words saying just what it is, e.g. "Stump grinder" or "Mia\'s party". Leave the day, time, people and place out of the title.)';
+  const r = await callAI(Object.assign({action: 'event_parse', today: k, weekday: fmtDay(k, {weekday: 'long'}), people: S.members.map(m => m.name)}, payload, payload.text ? {text: payload.text + hint} : {}));
   if (r.error) { closeSheet(); return toast(r.error, 5000); }
   const evs = (r.events || []).filter(e => e && e.title && /^\d{4}-\d{2}-\d{2}$/.test(e.date || ''));
   if (!evs.length) { closeSheet(); if (fallbackText) { S._fqText = fallbackText; return sheet(`<h2>No date found</h2><p class="help">I couldn't find a date or time in “${esc(fallbackText)}”.</p><div class="row"><button class="btn" data-act="fq-as-todo">Add it as a to-do</button><button class="btn ghost" data-act="close-sheet">Cancel</button></div>`); } return toast("Couldn't find any dates in that. Try a clearer photo, or type it in.", 5000); }
-  S._evReview = evs.map(e => ({title: String(e.title).slice(0, 120), day: e.date, lastday: /^\d{4}-\d{2}-\d{2}$/.test(e.last_date || '') && e.last_date > e.date ? e.last_date : '', start: /^\d{2}:\d{2}$/.test(e.start || '') ? e.start : '', end: /^\d{2}:\d{2}$/.test(e.end || '') ? e.end : '', all_day: !!e.all_day || !/^\d{2}:\d{2}$/.test(e.start || ''), location: e.location || '', notes: e.notes || '', who: ((S.members.find(m => e.who && m.name.toLowerCase() === String(e.who).toLowerCase())) || {}).id || ''}));
+  const shortT = t => { t = String(t).trim(); const P = parseEventText(t); return P.title && P.title.length >= 3 && P.title.length < t.length && (P.day || P.start || P.all_day) ? P.title : t; };
+  S._evReview = evs.map(e => ({title: shortT(e.title).slice(0, 120), day: e.date, lastday: /^\d{4}-\d{2}-\d{2}$/.test(e.last_date || '') && e.last_date > e.date ? e.last_date : '', start: /^\d{2}:\d{2}$/.test(e.start || '') ? e.start : '', end: /^\d{2}:\d{2}$/.test(e.end || '') ? e.end : '', all_day: !!e.all_day || !/^\d{2}:\d{2}$/.test(e.start || ''), location: e.location || '', notes: e.notes || '', who: ((S.members.find(m => e.who && m.name.toLowerCase() === String(e.who).toLowerCase())) || {}).id || ''}));
   S._evFallback = fallbackText || ''; reviewSheet();
 }
 function reviewSheet() {

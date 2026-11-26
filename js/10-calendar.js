@@ -340,10 +340,10 @@ const F = {
   async fquick(f) {
     let raw0 = spokenTimes(f.text.value.trim()); if (!raw0) return;
     // "Event for Josh stump grinding 2 to 4pm tomorrow": the word event means calendar, whatever else it says
-    if (EVENT_CUE.test(raw0)) { const t0 = raw0.replace(EVENT_CUE, '').trim() || raw0; f.text.value = ''; S._fqLast = {kind: 'event', text: t0, at: Date.now()}; S._evDraft = {title: t0}; eventForm(null); setTimeout(() => { const ef = document.querySelector('#sheet-root form.evform'); if (ef) smartFill(ef); }, 60); return; }
+    if (EVENT_CUE.test(raw0)) { const t0 = raw0.replace(EVENT_CUE, '').trim() || raw0; f.text.value = ''; S._fqLast = {kind: 'event', text: t0, at: Date.now()}; S._evDraft = {title: t0}; eventForm(null); setTimeout(() => { const ef = document.querySelector('#sheet-root form.evform'); if (ef) { smartFill(ef); aiTidyEvent(ef, t0); } }, 60); return; }
     if (!S._fqForce && looksLikeAppointment(raw0) && !parseAssignee(raw0).who && !/^(buy|get|pick up|grab|call|ring|email|text|pay|book|order|remind)\b/i.test(raw0)) {
       const P = parseEventText(raw0);
-      if (P.start || P.day || P.all_day) { f.text.value = ''; S._fqLast = {kind: 'event', text: raw0, at: Date.now()}; S._evDraft = {title: raw0}; eventForm(null); setTimeout(() => { const ef = document.querySelector('#sheet-root form.evform'); if (ef) smartFill(ef); }, 60); return; }
+      if (P.start || P.day || P.all_day) { f.text.value = ''; S._fqLast = {kind: 'event', text: raw0, at: Date.now()}; S._evDraft = {title: raw0}; eventForm(null); setTimeout(() => { const ef = document.querySelector('#sheet-root form.evform'); if (ef) { smartFill(ef); aiTidyEvent(ef, raw0); } }, 60); return; }
       if (S.aiOn && !DEMO) { f.text.value = ''; return readEvents({text: raw0}, raw0); }
     }
     const A2 = parseAssignee(raw0), raw = A2.text, kind = A2.who ? 'todo' : guessKind(raw), me = meMember(), l = listByKind(kind); if (!l) return;
@@ -555,7 +555,7 @@ document.addEventListener('change', async e => {
   if (el.dataset.change === 'push-pref' && S._push && S._push.row) { const prefs = Object.assign({}, S._push.row.prefs, {[el.dataset.k]: el.checked}); S._push.row.prefs = prefs; await db(sb.from('push_subscriptions').update({prefs}).eq('id', S._push.row.id)); }
   if (el.dataset.change === 'avatar-pick' && el.files && el.files[0]) { const f0 = el.files[0]; el.value = ''; return cropSheet(f0, el.dataset.id); }
   if (el.dataset.change === 'ev-photo' && el.files && el.files.length) { const files = [...el.files].slice(0, 4); el.value = ''; try { const imgs = await Promise.all(files.map(f => photoToBase64(f, 1600))); readEvents({images: imgs}); } catch (err) { toast(err.message || "Couldn't open that photo. Try again.", 5000); } return; }
-  if (el.dataset.change === 'ev-smart') { smartFill(el.form); return; }
+  if (el.dataset.change === 'ev-smart') { const raw = el.value; smartFill(el.form); if (raw.trim().split(/\s+/).length >= 5 && el.form.dataset.tidied !== raw) { el.form.dataset.tidied = raw; aiTidyEvent(el.form, raw); } return; }
   if (el.dataset.change === 'rep-toggle') { const box = el.form.querySelector('.repbox'); box.hidden = !el.checked; repRefresh(el.form); return; }
   if (el.dataset.change === 'rep-refresh') { repRefresh(el.form); return; }
   if (el.dataset.change === 'ev-start') { const f = el.closest('form'), en = f.end, toM = v => { const [h, m] = String(v || '').split(':').map(Number); return h * 60 + m; }, fromM = n => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');

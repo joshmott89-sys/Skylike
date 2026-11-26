@@ -189,7 +189,7 @@ const A = {
   },
   'place-preset'(el) { const f = el.closest('form'); f.name.value = el.dataset.n; f.emoji.value = el.dataset.e; },
   async 'place-del'(el) { await saveSettings({places: (settings().places || []).filter(p => p.id !== el.dataset.id)}); closeSheet(); toast('Place deleted'); },
-  'mic'(el) { listen(t => { const inp = $(el.dataset.target); if (!inp) return; inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + t; inp.dispatchEvent(new Event('input', {bubbles: true})); if (inp.id === 'ev-title') smartFill(inp.form); if (el.dataset.submit) submitForm(inp.closest('form')); }, el); },
+  'mic'(el) { listen(t => { const inp = $(el.dataset.target); if (!inp) return; inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + t; inp.dispatchEvent(new Event('input', {bubbles: true})); if (inp.id === 'ev-title') { smartFill(inp.form); aiTidyEvent(inp.form, inp.value); } if (el.dataset.submit) submitForm(inp.closest('form')); }, el); },
   'ev-import'() { eventImportSheet(); },
   'ev-voice'(el) { listen(t => readEvents({text: t}, t), el); toast('Listening… say what\'s on, e.g. “Swimming Saturday 9am at Craigie”', 3500); },
   'ev-draft-edit'(el) { const [d] = S._evReview.splice(+el.dataset.i, 1); if (!d) return; S._evDraft = d; eventForm(null); },
