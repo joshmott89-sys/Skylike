@@ -225,6 +225,20 @@ setTimeout(() => checkForUpdate(true), 8000); setInterval(() => checkForUpdate(f
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(true); });
 // keep the notification worker current (picks up new icons and fixes)
 if (!DEMO_PAGE && LS.get('pushOn', false)) setTimeout(() => swReg().then(r => r && r.update && r.update()), 4000);
+// Keep this phone on the server's notification list. Phones quietly renew or drop their push address, and the server
+// removes an address that stops working, so the phone could think notifications are on while nothing reaches it.
+async function pushHeal() {
+  try {
+    if (DEMO || !S.hid || !LS.get('pushOn', false) || !pushSupported() || Notification.permission !== 'granted') return;
+    const me = meMember(), reg = await swReg(); if (!me || !reg) return; await navigator.serviceWorker.ready;
+    let s = await reg.pushManager.getSubscription(); if (!s) s = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC)});
+    const j = s.toJSON(), {data} = await sb.from('push_subscriptions').select('id,member_id').eq('endpoint', j.endpoint).maybeSingle();
+    if (data && data.member_id === me.id) return;
+    await sb.from('push_subscriptions').upsert({household_id: S.hid, member_id: me.id, device_id: S.deviceId, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth}, {onConflict: 'endpoint'});
+  } catch { /* try again next open */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(pushHeal, 3000); });
+setTimeout(pushHeal, 8000);
 // coming back from the phone's settings: re-check notification permission if that screen is open
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.view === 'settings' && S.settingsTab === 'notify') { S._push = null; render(); } });
 setInterval(() => { // quiet nightly refresh on the family screen

@@ -201,6 +201,19 @@ async function tick() {
       }
     }
 
+    // 1b) Events with no place (or at home): a heads-up about 30 minutes before they start.
+    for (const e of all.filter((x: any) => !(x.location && String(x.location).trim()) || /^home$/i.test(String(x.location).trim()))) {
+      const toStart = Math.round((new Date(e.starts_at).getTime() - now) / 60e3);
+      if (toStart > 32 || toStart < 22) continue;
+      const ov = (st.people || {})[e.event_id] || {};
+      const ids: string[] = (ov.for !== undefined ? [].concat(ov.for || []) : e.member_ids && e.member_ids.length ? e.member_ids : [e.member_id]).filter(Boolean);
+      const grown = ids.filter(id => (members || []).some((m: any) => m.id === id && m.kind !== "kid"));
+      const who = ov.taker ? [ov.taker] : grown.length ? grown : adults;
+      if (!(await once(`start:${hid}:${e.event_id}:${e.starts_at}`, hid))) continue;
+      const subs = (await subsFor(hid, "leave", who)).length ? await subsFor(hid, "leave", who) : await subsFor(hid, "leave", adults);
+      sent += await send(subs, { title: `${e.title} at ${fmtTime(e.starts_at, tz)}`, body: `Starts in about ${toStart} minutes`, tag: "start-" + e.event_id, url: "./" });
+    }
+
     // 2) Evening heads-up at 7pm: bins out, lunchboxes and defrosting for tomorrow.
     if (L.mins >= 19 * 60 && L.mins < 19 * 60 + 15) {
       const tmr = addDays(L.key, 1), lines: string[] = [];
@@ -216,7 +229,25 @@ async function tick() {
         const dz = [...new Set((dinner.ingredients || []).map((x: any) => (frz || []).find((p: any) => thaw(p.name) && same(p.name, x.name))).filter(Boolean).map((p: any) => p.name))];
         if (dz.length) lines.push(`❄️ Defrost ${dz.join(", ")} for ${dinner.title}`);
       }
-      if (lines.length && await once(`evening:${hid}:${L.key}`, hid)) sent += await sendP(await subsFor(hid, "evening", adults), st, C => ({ title: C.evening, body: lines.join("\n"), tag: "evening", url: "./" }));
+      // tomorrow's calendar, in order
+      const t0 = new Date(now + (24 * 60 - L.mins) * 60e3), t1 = new Date(t0.getTime() + 24 * 3600e3);
+      const { data: ce } = await admin.from("events_cache").select("title,starts_at,all_day").eq("household_id", hid).gte("starts_at", t0.toISOString()).lt("starts_at", t1.toISOString());
+      const { data: cl } = await admin.from("local_events").select("title,starts_at,all_day,repeat").eq("household_id", hid).gte("starts_at", t0.toISOString()).lt("starts_at", t1.toISOString());
+      const { data: ad } = await admin.from("local_events").select("title,starts_at,ends_at,all_day,repeat").eq("household_id", hid).eq("all_day", true).lte("starts_at", tmr + "T23:59:59Z").gt("ends_at", tmr + "T00:00:00Z");
+      const tev = [...(ce || []), ...(cl || []).filter((r: any) => !r.repeat), ...(ad || []).filter((r: any) => !r.repeat), ...(await repeatingToday(hid, tz, [tmr]))]
+        .filter((e: any, i: number, arr: any[]) => arr.findIndex((x: any) => x.title === e.title && x.starts_at === e.starts_at) === i)
+        .sort((a: any, b: any) => Number(!a.all_day) - Number(!b.all_day) || String(a.starts_at).localeCompare(String(b.starts_at)));
+      const evLines = tev.slice(0, 6).map((e: any) => `📅 ${e.all_day ? "All day" : fmtTime(e.starts_at, tz)}: ${e.title}`);
+      if (tev.length > 6) evLines.push(`…and ${tev.length - 6} more`);
+      // each grown-up's open to-dos (given to them, or not given to anyone)
+      const { data: todoL } = await admin.from("lists").select("id").eq("household_id", hid).eq("kind", "todo");
+      const { data: todos } = todoL && todoL.length ? await admin.from("list_items").select("text,assignee").eq("household_id", hid).eq("done", false).in("list_id", todoL.map((x: any) => x.id)).order("created_at") : { data: [] as any[] };
+      if (await once(`evening:${hid}:${L.key}`, hid)) for (const id of adults) {
+        const mine = (todos || []).filter((t: any) => t.assignee === id), shared = (todos || []).filter((t: any) => !t.assignee);
+        const tl = mine.length ? [`✅ Your to-dos (${mine.length}): ${mine.slice(0, 3).map((t: any) => t.text).join(", ")}${mine.length > 3 ? "…" : ""}`] : shared.length ? [`✅ To-dos (${shared.length}): ${shared.slice(0, 3).map((t: any) => t.text).join(", ")}${shared.length > 3 ? "…" : ""}`] : [];
+        const body = [...(evLines.length ? ["Tomorrow:", ...evLines] : ["Nothing on the calendar tomorrow"]), ...lines, ...tl];
+        sent += await sendP(await subsFor(hid, "evening", [id]), st, C => ({ title: C.evening, body: body.join("\n"), tag: "evening", url: "./" }));
+      }
     }
 
     // 3) Morning at 7am: lunchboxes to pack and what's first today (only when there is something).
