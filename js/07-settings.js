@@ -1,8 +1,8 @@
 // Skylike: settings. Part 7 of 11; all parts share one global scope and load in order (index.html).
 /* ----- settings ----- */
 // Settings in three groups, so 12 tabs read as three short rows
-const SGROUPS = [['Family', ['household', 'family', 'kids', 'assistant', 'sitter']], ['Home', ['calendar', 'reminders', 'kitchen', 'photos']], ['Screens and alerts', ['screen', 'notify', 'admin']]];
-const STABS = [['household','Household'],['family','Family'],['assistant','Assistant'],['kids','Kids'],['kitchen','Kitchen'],['calendar','Calendar'],['reminders','Reminders'],['sitter','Babysitter'],['screen','Screen'],['notify','Notifications'],['photos','Photos'],['admin','Devices']];
+const SGROUPS = [['Family', ['household', 'family', 'kids', 'assistant', 'sitter']], ['Home', ['calendar', 'reminders', 'kitchen', 'photos']], ['Screens and alerts', ['screen', 'notify']], ['Advanced', ['connect', 'admin']]];
+const STABS = [['household','Household'],['family','Family'],['assistant','Assistant'],['kids','Kids'],['kitchen','Kitchen'],['calendar','Calendar'],['reminders','Reminders'],['sitter','Babysitter'],['screen','Screen'],['notify','Notifications'],['photos','Photos'],['admin','Devices'],['connect','Connect an AI']];
 const FB_MODULES = [['family', 'Home screen'], ['calendar', 'Calendar'], ['lists', 'Lists & groceries'], ['meals', 'Meals & lunches'], ['pantry', 'Fridge & pantry'], ['kids', 'Kids'], ['notes', 'Notes'], ['photos', 'Photos & idle screen'], ['sitter', 'Sitter'], ['house', 'House & devices'], ['setup', 'Setup & settings'], ['other', 'Other']];
 const FB_KINDS = [['bug', 'Something\'s wrong', 'bug'], ['idea', 'Idea', 'idea'], ['confusing', 'Confusing', 'help'], ['love', 'Love this', 'heart']];
 function feedbackSheet() {
@@ -147,6 +147,7 @@ V.settings = () => {
       return `<div class="panel"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(a)} <span class="lbl num">${n}</span></h2><div class="row"><span class="lbl">In slideshow</span><button class="toggle ${off.includes(a) ? '' : 'on'}" data-act="album-toggle" data-album="${esc(a)}" aria-label="Show ${esc(a)} in slideshow"></button></div></div>
         <div class="notes thumbs" data-album="${esc(a)}" style="margin-top:14px;grid-template-columns:repeat(auto-fill,minmax(110px,1fr))"></div></div>`; }).join('') || '<div class="panel"><div class="empty">No photos yet.</div></div>'}`;
   }
+  if (t === 'connect') body = connectSettingsHTML();
   if (t === 'admin') body = `<div class="panel"><h2>Screens and phones</h2><p class="help">Everything signed in to this household. Refresh fixes most problems without a visit.</p>
       ${S.devices.sort((a, b) => b.last_seen.localeCompare(a.last_seen)).map(d => { const ago = (Date.now() - new Date(d.last_seen)) / 60e3;
         return `<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line)"><div class="grow"><b>${esc(d.name)}</b>${d.id === S.deviceId ? ' <span class="lbl">(this one)</span>' : ''}<div class="lbl">${d.kind === 'tablet' ? 'Family screen' : 'Phone'} · v${esc(d.app_version)} · seen ${ago < 2 ? 'just now' : esc(relMins(ago)) + ' ago'}</div></div>${d.id !== S.deviceId && ago > 30 ? `<button class="btn ghost" data-act="forget-device" data-id="${esc(d.id)}">Forget</button>` : `<button class="btn soft" data-act="cmd" data-cmd="reload" data-id="${esc(d.id)}">Refresh</button>`}</div>`; }).join('')}
