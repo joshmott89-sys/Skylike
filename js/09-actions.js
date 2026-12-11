@@ -128,7 +128,7 @@ const A = {
   'push-on'() { pushEnable(); },
   'push-test'() { pushTest(); },
   'push-recheck'() { S._push = null; render(); },
-  async 'push-off'() { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription(); if (sub) { await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); try { await sub.unsubscribe(); } catch {} } LS.set('pushOn', false); S._push = null; render(); toast('Notifications are off on this phone.'); },
+  async 'push-off'() { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription(); if (sub) { await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); try { await sub.unsubscribe(); } catch {} } LS.set('pushOn', false); LS.set('pushOff', true); S._push = null; render(); toast('Notifications are off on this phone.'); },
   assign(el) { const it = S.items.find(i => i.id === el.dataset.id); if (!it) return;
     sheet(`<h2>Who's this for?</h2><p class="help">${esc(it.text)}</p><div class="whopick">${S.members.map(m => `<button class="${it.assignee === m.id ? 'on' : ''}" data-act="assign-set" data-id="${it.id}" data-m="${m.id}">${avatar(m)}<span>${esc(m.name)}</span></button>`).join('')}<button class="${!it.assignee ? 'on' : ''}" data-act="assign-set" data-id="${it.id}" data-m=""><span class="face" style="background:var(--line)">${icon('user')}</span><span>Anyone</span></button></div>`, {focus: false}); },
   async 'assign-set'(el) { const it = S.items.find(i => i.id === el.dataset.id); if (!it) return; it.assignee = el.dataset.m || null; closeSheet(); render(); if (!DEMO) await db(sb.from('list_items').update({assignee: it.assignee}).eq('id', it.id)); },

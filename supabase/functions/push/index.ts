@@ -31,7 +31,8 @@ async function send(subs: Sub[], payload: { title: string; body: string; url?: s
     } catch (e) {
       const code = (e as any)?.statusCode;
       console.log(JSON.stringify({ push_error: code, msg: String((e as any)?.body || e).slice(0, 200) }));
-      if (code === 404 || code === 410 || s.fails >= 5) await admin.from("push_subscriptions").delete().eq("id", s.id);
+      // Keep the row but mark it dead, so the phone sees it next time it opens and signs up afresh.
+      if (code === 404 || code === 410 || s.fails >= 5) await admin.from("push_subscriptions").update({ dead_at: new Date().toISOString() }).eq("id", s.id);
       else await admin.from("push_subscriptions").update({ fails: s.fails + 1 }).eq("id", s.id);
     }
   }
@@ -144,14 +145,14 @@ async function repeatingToday(hid: string, tz: string, keys: string[]) {
 }
 
 async function subsFor(hid: string, pref: string, memberIds?: string[]) {
-  let q = admin.from("push_subscriptions").select("id,endpoint,p256dh,auth,member_id,prefs,fails").eq("household_id", hid);
+  let q = admin.from("push_subscriptions").select("id,endpoint,p256dh,auth,member_id,prefs,fails").eq("household_id", hid).is("dead_at", null);
   if (memberIds) q = q.in("member_id", memberIds.length ? memberIds : ["00000000-0000-0000-0000-000000000000"]);
   const { data } = await q;
   return ((data || []) as Sub[]).filter(s => (s.prefs || {})[pref] !== false);
 }
 
 async function tick() {
-  const { data: hh } = await admin.from("push_subscriptions").select("household_id");
+  const { data: hh } = await admin.from("push_subscriptions").select("household_id").is("dead_at", null);
   const ids = [...new Set((hh || []).map((r: any) => r.household_id))];
   let sent = 0;
   for (const hid of ids) {
@@ -302,7 +303,7 @@ Deno.serve(async (req) => {
     const { data: m } = await admin.from("memberships").select("user_id").eq("household_id", hid).eq("user_id", u.user.id).maybeSingle();
     if (!m) return json({ error: "not a member" }, 403);
     if (body.action === "test") {
-      const { data: subs } = await admin.from("push_subscriptions").select("id,endpoint,p256dh,auth,member_id,prefs,fails").eq("household_id", hid).eq("device_id", String(body.device_id || ""));
+      const { data: subs } = await admin.from("push_subscriptions").select("id,endpoint,p256dh,auth,member_id,prefs,fails").eq("household_id", hid).eq("device_id", String(body.device_id || "")).is("dead_at", null);
       const { data: hh } = await admin.from("households").select("settings").eq("id", hid).single();
       const n = await sendP((subs || []) as Sub[], hh?.settings || {}, C => ({ title: C.test, body: "You'll get to-dos given to you, leave reminders and a heads-up at 7pm.", tag: "test", url: "./" }));
       return json({ sent: n });

@@ -20,8 +20,8 @@ async function pushState() {
   if (Notification.permission === 'denied') return {state: 'denied'};
   const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription();
   if (!sub) return {state: 'off'};
-  const {data} = await sb.from('push_subscriptions').select('id,prefs,member_id').eq('endpoint', sub.endpoint).maybeSingle();
-  return data ? {state: 'on', row: data} : {state: 'off'};
+  const {data} = await sb.from('push_subscriptions').select('id,prefs,member_id,dead_at').eq('endpoint', sub.endpoint).maybeSingle();
+  return data && !data.dead_at ? {state: 'on', row: data} : {state: 'off'};
 }
 async function pushEnable() {
   const me = meMember(); if (!me) return toast('Pick who this phone belongs to first (Settings → Family).', 4500);
@@ -32,7 +32,7 @@ async function pushEnable() {
   const j = sub.toJSON();
   const {error} = await sb.from('push_subscriptions').upsert({household_id: S.hid, member_id: me.id, device_id: S.deviceId, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth}, {onConflict: 'endpoint'});
   if (error) return toast("Couldn't save that. Try again.");
-  LS.set('pushOn', true); S._push = null; render(); pushTest();
+  LS.set('pushOn', true); LS.set('pushOff', false); S._push = null; S._pushHome = null; render(); pushTest();
 }
 // Step-by-step help for allowing notifications (a web app can't open the phone's settings itself).
 function allowStepsHTML(open) {
@@ -227,14 +227,20 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 if (!DEMO_PAGE && LS.get('pushOn', false)) setTimeout(() => swReg().then(r => r && r.update && r.update()), 4000);
 // Keep this phone on the server's notification list. Phones quietly renew or drop their push address, and the server
 // removes an address that stops working, so the phone could think notifications are on while nothing reaches it.
+// If Google stopped accepting this phone's address (the server marks it dead), sign up again for a fresh one.
 async function pushHeal() {
   try {
-    if (DEMO || !S.hid || !LS.get('pushOn', false) || !pushSupported() || Notification.permission !== 'granted') return;
-    const me = meMember(), reg = await swReg(); if (!me || !reg) return; await navigator.serviceWorker.ready;
-    let s = await reg.pushManager.getSubscription(); if (!s) s = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC)});
-    const j = s.toJSON(), {data} = await sb.from('push_subscriptions').select('id,member_id').eq('endpoint', j.endpoint).maybeSingle();
-    if (data && data.member_id === me.id) return;
-    await sb.from('push_subscriptions').upsert({household_id: S.hid, member_id: me.id, device_id: S.deviceId, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth}, {onConflict: 'endpoint'});
+    if (DEMO || !S.hid || deviceKind() !== 'phone' || !pushSupported() || Notification.permission !== 'granted') return;
+    if (LS.get('pushOff', false)) return; // turned off on purpose in Settings
+    const me = meMember(), reg = await swReg(); if (!me || me.kind === 'kid' || !reg) return; await navigator.serviceWorker.ready;
+    let s = await reg.pushManager.getSubscription(), row = null;
+    if (s) row = (await sb.from('push_subscriptions').select('id,member_id,dead_at').eq('endpoint', s.endpoint).maybeSingle()).data;
+    if (s && row && !row.dead_at && row.member_id === me.id) { LS.set('pushOn', true); return; }
+    if (s && (!row || row.dead_at)) { if (row) await sb.from('push_subscriptions').delete().eq('id', row.id); try { await s.unsubscribe(); } catch {} s = null; }
+    if (!s) s = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC)});
+    const j = s.toJSON();
+    const {error} = await sb.from('push_subscriptions').upsert({household_id: S.hid, member_id: me.id, device_id: S.deviceId, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, dead_at: null, fails: 0}, {onConflict: 'endpoint'});
+    if (!error) { LS.set('pushOn', true); S._pushHome = {state: 'on'}; }
   } catch { /* try again next open */ }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(pushHeal, 3000); });

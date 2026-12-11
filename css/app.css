@@ -1025,3 +1025,30 @@ html{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:10
 .board>*,.focus>*,.split>*{min-width:0}
 .zone h2:has(.seg){flex-wrap:wrap;row-gap:8px}
 @media (max-width:360px){.qstone{width:30px;height:30px;font-size:14px}.qgift{width:32px;height:32px;font-size:16px}.questcard{padding:12px}}
+
+/* Ask Skylike */
+.askbtn{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:10px;width:100%;min-width:0;text-align:left;padding:10px 14px;border-radius:16px;background:var(--surface);border:1px dashed var(--line);color:var(--ink-2);font:inherit;cursor:pointer}
+.askbtn .i{grid-row:span 2;width:22px;height:22px;color:var(--ocean-2)}
+.askbtn span{font-weight:700;font-size:16px;color:var(--ink)}
+.askbtn small{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sheet.asksheet{display:flex;flex-direction:column;max-height:min(86vh,760px)}
+.askhd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.askhd h2{display:flex;align-items:center;gap:8px;margin:0}.askhd h2 .i{color:var(--ocean-2)}
+.asklog{flex:1;min-height:120px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:4px 2px 12px}
+.askm{align-self:flex-start;max-width:88%;padding:10px 14px;border-radius:18px 18px 18px 6px;background:var(--raise);color:var(--ink);font-size:16.5px;line-height:1.4;box-shadow:0 1px 2px rgba(16,41,58,.06)}
+.askm.me{align-self:flex-end;border-radius:18px 18px 6px 18px;background:var(--ocean-2);color:#fff}
+.askacts{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.askacts li{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:12px;background:var(--surface);font-weight:600;font-size:15.5px}
+.askacts li .i{flex:none;width:18px;height:18px;margin-top:2px;color:var(--ocean-2)}
+.askacts small{display:block;font-weight:500;font-size:12.5px;color:var(--muted)}
+.askgo{margin-top:8px;gap:8px;align-items:center}
+.askok{display:inline-flex;align-items:center;gap:6px;color:var(--ok);font-weight:700}
+.askideas{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.askideas .chip{padding:8px 14px;font-size:15px}
+.askdots{display:flex;gap:5px}.askdots span{width:8px;height:8px;border-radius:50%;background:var(--muted);animation:askdot 1s infinite ease-in-out}
+.askdots span:nth-child(2){animation-delay:.15s}.askdots span:nth-child(3){animation-delay:.3s}
+@keyframes askdot{0%,80%,100%{opacity:.25}40%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.askdots span{animation:none;opacity:.6}}
+.askf{display:flex;gap:8px;padding-top:8px;border-top:1px solid var(--line)}.askf .input{flex:1;min-width:0;min-height:52px;font-size:17px;border-radius:14px}.askf .btn,.askf .fmic{min-width:52px;min-height:52px;border-radius:14px;justify-content:center;padding:0}
+.pushnudge{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;background:color-mix(in srgb,var(--apricot) 18%,var(--surface));color:var(--ink)}
+.pushnudge>.i{flex:none;width:22px;height:22px;color:var(--apricot-ink)}
+.pushnudge span{flex:1;min-width:0;display:grid;gap:2px}.pushnudge b{font-size:15.5px}.pushnudge small{font-size:13.5px;color:var(--ink-2)}

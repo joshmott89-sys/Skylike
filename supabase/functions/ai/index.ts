@@ -378,6 +378,28 @@ Return JSON: {"events":[{"title":"","date":"YYYY-MM-DD","last_date":"","start":"
       return json({ events: (out.events || []).slice(0, 30) });
     }
 
+    // "Ask Skylike": answer from the household's own facts and suggest safe changes. The app applies them (adds only, nothing deleted).
+    if (a === "assist") {
+      const msg = String(body.message || "").slice(0, 1500).trim();
+      if (!msg) return json({ error: "Say or type something first." }, 400);
+      const hist = (Array.isArray(body.history) ? body.history : []).slice(-6).map((h: any) => `${h.who === "me" ? "Parent" : "Skylike"}: ${String(h.text || "").slice(0, 400)}`).join("\n");
+      const { out } = await ask(`You are Skylike, the helper inside an Australian family's wall calendar app (Perth). Be brief, warm and plain: one to three short sentences, no markdown, no emoji lists.
+Today is ${String(body.today || "").slice(0, 10)} (${String(body.weekday || "")}), time ${String(body.now || "").slice(0, 5)}. The person asking is ${String(body.me || "a parent").slice(0, 40)}.
+Household facts (the ONLY facts you know; never invent events or items): ${JSON.stringify(body.context || {}).slice(0, 9000)}
+${hist ? "Conversation so far:\n" + hist : ""}
+Parent: """${msg}"""
+If they ask a question, answer it from the facts. If they ask you to add or plan something, put it in actions and say in the reply what you'll add. If something essential is missing (e.g. which day), ask one short question and return no actions.
+Allowed actions (adds only; you cannot delete or change existing things, say so if asked):
+- {"type":"event","title":"Swimming","date":"YYYY-MM-DD","last_date":"","start":"HH:MM","end":"","all_day":false,"location":"","who":"<member name or empty>","notes":""}  (resolve relative dates to real dates on or after today; 24-hour times; no time means all_day true; short clean titles without the date or time in them)
+- {"type":"todo","text":"Book car service","who":"<adult name or empty>"}
+- {"type":"grocery","items":["Milk","Bread"]}  (Australian names, skip things already on the grocery list)
+- {"type":"dinner","date":"YYYY-MM-DD","title":"Spaghetti bolognese"}  (replaces that night's dinner, so only when asked)
+- {"type":"note","text":"..."}
+Return JSON: {"reply":"...","actions":[]}`, undefined, { timeout: 40000 });
+      const acts = (Array.isArray(out.actions) ? out.actions : []).filter((x: any) => x && ["event", "todo", "grocery", "dinner", "note"].includes(x.type)).slice(0, 12);
+      return json({ reply: String(out.reply || (acts.length ? "Here's what I'll add." : "Sorry, I didn't catch that.")).slice(0, 600), actions: acts });
+    }
+
     if (a === "groceries") {
       const text = String(body.text || "").slice(0, 4000);
       const { out } = await ask(`Turn this Australian family's grocery brain-dump into a tidy shopping list.

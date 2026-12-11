@@ -230,13 +230,22 @@ function repRefresh(f) {
 }
 /* One smart Add, the same everywhere: an event if it has a day or time, groceries if it's food, a to-do for someone if it
    starts with their name ("Sam: call the plumber"), otherwise a to-do. One mic beside it. */
+// Phones only: if this phone isn't getting Skylike notifications, say so where it's seen every day.
+function pushNudgeHTML() {
+  if (DEMO || deviceKind() !== 'phone' || !pushSupported() || LS.get('pushOff', false) || (meMember() || {}).kind === 'kid') return '';
+  if (!S._pushHome) { S._pushHome = {state: 'loading'}; setTimeout(() => pushState().then(p => { S._pushHome = p; if (p.state !== 'on') render(); }), 4000); return ''; }
+  if (S._pushHome.state !== 'off' && S._pushHome.state !== 'denied') return '';
+  return `<div class="pushnudge" role="status">${icon('bell')}<span><b>Notifications are off on this phone</b><small>${S._pushHome.state === 'denied' ? 'Allow them for Skylike in your phone’s settings (Apps → Chrome → Notifications).' : 'You won’t get leave reminders or the 7pm heads-up.'}</small></span>${S._pushHome.state === 'denied' ? '' : `<button class="btn sm" data-act="push-on">Turn on</button>`}</div>`;
+}
 function quickAddHTML() {
   const last = S._fqLast, them = (S.members.find(m => m.kind !== 'kid' && m.id !== (meMember() || {}).id) || {}).name || 'Sam';
   const where = last && (last.kind === 'event' ? 'Calendar' : last.kind === 'grocery' ? 'Groceries' : 'To do');
   return `<form class="fq" data-form="fquick"><input class="input" id="fq" name="text" placeholder="Add anything…" autocomplete="off" maxlength="200" enterkeyhint="done" aria-label="Add anything: an event, a to-do or groceries" aria-describedby="fq-tip">${canListen() ? `<button type="button" class="fmic" data-act="fq-mic" aria-label="Say it">${icon('mic')}</button>` : ''}<button class="btn" aria-label="Add">${icon('plus')}</button></form>
     ${last && last.kind !== 'event' && Date.now() - last.at < 15000 ? `<div class="fqdone" role="status"><span class="fqok">${icon('check')}</span><span class="fqtx"><small>Added to ${where}${last.who ? ` for ${esc(last.who)}` : ''}</small><b>${esc(last.text)}</b></span>
       <span class="fqacts">${last.ids && last.ids.length === 1 ? `<button class="btn soft sm" data-act="item-edit" data-id="${last.ids[0]}">${icon('edit')}Edit</button>` : ''}<button class="btn soft sm" data-act="fq-move">Move to ${last.kind === 'grocery' ? 'To do' : 'Groceries'}</button></span></div>`
-      : `<div class="fqhint" id="fq-tip">Try “milk and bread”, “swimming Tue 4pm” or “${esc(them)}: book the car service”.</div>`}`;
+      : `<div class="fqhint" id="fq-tip">Try “milk and bread”, “swimming Tue 4pm” or “${esc(them)}: book the car service”.</div>`}
+${pushNudgeHTML()}
+    <button class="askbtn" data-act="ask">${icon('sparkle')}<span>Ask Skylike</span><small>“What’s on tomorrow?” · “Add swimming Sat 9am”</small></button>`;
 }
 /* Voice: one mic button for any text box (Web Speech API; on iPhone/iPad it needs Siri & Dictation on). */
 const canListen = () => !!(window.SpeechRecognition || window.webkitSpeechRecognition);
