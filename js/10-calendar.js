@@ -36,7 +36,7 @@ function eventForm(e, k) {
       <textarea class="input" name="notes" rows="2" maxlength="600" placeholder="Notes (optional): bring a hat, RSVP by Friday…">${esc((e ? e.notes : pre.notes) || '')}</textarea></div>`;
   sheet(`<h2>${e ? 'Edit event' : 'Add an event'}</h2>
     <form data-form="ev-save" data-id="${e ? e.id : ''}" class="evform">
-      ${e || pre0.title ? '' : `<div class="evimp"><button type="button" class="btn soft sm" data-act="ev-import">${icon('camera')} From a photo</button><button type="button" class="btn soft sm" data-act="ev-import">Paste text</button></div>`}
+      ${e || pre0.title ? '' : `<div class="evimp"><button type="button" class="btn soft sm" data-act="ev-import">${icon('camera')} From a photo or PDF</button><button type="button" class="btn soft sm" data-act="ev-import">Paste text</button></div>`}
       <div class="row evtitle"><input class="input grow" id="ev-title" name="title" data-change="ev-smart" placeholder="e.g. Dancing for Elowyn at 10am Saturday" value="${esc(e ? e.title : (pre.title || ''))}" maxlength="120" required>${micBtn('#ev-title')}</div><p class="smarthint" hidden></p>
       ${e ? `<p class="help">${e.local ? 'Only in Skylike (not in Google Calendar)' : 'In ' + esc((calOf(e) || {}).name || 'Google Calendar')}</p>` : `<label class="lbl">Calendar <select class="input" name="calendar" data-change="ev-cal">${cals.map(c => `<option value="${c.id}" ${mine && c.id === mine.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="skylike" ${!mine ? 'selected' : ''}>Skylike only (just this family)</option></select></label>${!cals.length ? `<p class="help">Want events in Google Calendar too? <button type="button" class="linkbtn" data-act="ev-setup">Connect two-way editing</button></p>` : ''}`}
       ${whoSel}
@@ -200,6 +200,11 @@ async function pantryAdd(items) {
 // opt.portrait: a receipt or letter is taller than wide. Some phone cameras hand over a portrait shot lying on its side
 // (no rotation flag), so a wide photo is turned upright: by default a quarter anticlockwise (how Josh's phone hands
 // them over); if someone has to turn one by hand, that phone remembers which way works (LS rcptTurn = quarters clockwise).
+async function pdfToBase64(file) {
+  if (file.size > 8 * 1024 * 1024) throw new Error('That PDF is too big (8 MB at most). Use screenshots of the pages with the dates on.');
+  if (!(await file.slice(0, 1024).text()).includes('%PDF')) throw new Error("That file isn't a PDF. Pick a PDF, a photo or a screenshot.");
+  return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => rej(new Error("Couldn't open that PDF. Try again.")); fr.readAsDataURL(file); });
+}
 async function photoToBase64(file, max = 1400, opt = {}) {
   const draw = (src, w, h) => { if (!w || !h) return ''; const sc = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas'), dw = Math.max(1, Math.round(w * sc)), dh = Math.max(1, Math.round(h * sc)), turn = opt.portrait && w > h * 1.15, q = turn ? (LS.get('rcptTurn', 3) % 4) : 0;
     c.width = q % 2 ? dh : dw; c.height = q % 2 ? dw : dh; const x = c.getContext('2d');
@@ -284,14 +289,16 @@ const F = {
     S._evReview = null; S._evFallback = ''; closeSheet();
     const times = d => { if (d.all_day || d.lastday) { const e2 = addDaysKey(d.lastday || d.day, 1); return {start: d.day, end: e2, sa: d.day + 'T00:00:00Z', ea: e2 + 'T00:00:00Z'}; } const st = zonedISO(d.day, d.start), en = endISO(d.day, d.start, d.end); return {start: st, end: en, sa: st, ea: en}; };
     if (cal === 'skylike') {
-      const rows = chosen.map(d => { const t = times(d); return {id: uid(), household_id: S.hid, title: d.title, starts_at: t.sa, ends_at: t.ea, all_day: d.all_day || !!d.lastday, location: d.location || null, notes: d.notes || null, member_id: d.who || null, member_ids: d.who ? [d.who] : []}; });
+      const rows = chosen.map(d => { const t = times(d); return {id: uid(), household_id: S.hid, title: d.title, starts_at: t.sa, ends_at: t.ea, all_day: d.all_day || !!d.lastday, location: d.location || null, notes: d.notes || null, member_id: d.who || null, member_ids: d.who ? [d.who] : [], repeat: d.repeat || null}; });
       S.localEvents.push(...rows); render(); if (DEMO) return toast('Sample data: nothing here is saved');
       const {error} = await sb.from('local_events').insert(rows); if (error) { S.localEvents = S.localEvents.filter(r => !rows.includes(r)); render(); return toast("Couldn't add them. Try again.", 4000); }
       return toast(pv('events', rows.length), 3000);
     }
     if (DEMO) return toast('Sample data: nothing is sent to Google.');
     toast(`Adding ${chosen.length} to Google Calendar…`, 3000); let ok = 0, err = '';
-    for (const d of chosen) { const t = times(d); const r = await callFn({action: 'create', calendar: cal, title: d.title, start: t.start, end: t.end, allDay: d.all_day || !!d.lastday, location: d.location || '', description: d.notes || ''}); if (r.error) err = r.error; else ok++; }
+    // the Google link can't say "first Monday of the month", so those go in as their own dates, up to a year of them
+    const list = chosen.flatMap(d => d.repeat && d.repeat.monthBy === 'weekday' ? occurrences({all_day: true, starts_at: d.day, repeat: d.repeat}, d.day, addDaysKey(d.day, 365)).slice(0, 12).map(day => ({...d, day, repeat: null})) : [d]);
+    for (const d of list) { const t = times(d); const r = await callFn({action: 'create', calendar: cal, title: d.title, start: t.start, end: t.end, allDay: d.all_day || !!d.lastday, location: d.location || '', description: d.notes || '', ...(d.repeat ? {repeat: JSON.stringify(d.repeat)} : {})}); if (r.error) err = r.error; else ok++; }
     reloadEvents(); toast(err ? `Added ${ok}. One didn't go in: ${err}` : `Added ${ok} event${ok === 1 ? '' : 's'} ✓`, 4500);
   },
   async 'lock-set'(f) {
@@ -566,6 +573,8 @@ document.addEventListener('change', async e => {
   if (el.dataset.change === 'fb-shot' && el.files && el.files[0]) { const b = $('#fb-body'); if (b) S._fb.body = b.value; try { S._fb.shot = await shrink(el.files[0], 1600); if (S._fb.shotUrl) URL.revokeObjectURL(S._fb.shotUrl); S._fb.shotUrl = URL.createObjectURL(S._fb.shot); } catch { toast("Couldn't open that image."); } feedbackSheet(); }
   if (el.dataset.change === 'push-pref' && S._push && S._push.row) { const prefs = Object.assign({}, S._push.row.prefs, {[el.dataset.k]: el.checked}); S._push.row.prefs = prefs; await db(sb.from('push_subscriptions').update({prefs}).eq('id', S._push.row.id)); }
   if (el.dataset.change === 'avatar-pick' && el.files && el.files[0]) { const f0 = el.files[0]; el.value = ''; return cropSheet(f0, el.dataset.id); }
+  if (el.dataset.change === 'ev-pick') { const d = (S._evReview || [])[+el.value]; if (d) d.off = !el.checked; const b = document.querySelector('.evall'); if (b) b.textContent = (S._evReview || []).some(x => !x.off) ? 'Untick all' : 'Tick all'; return; }
+  if (el.dataset.change === 'ev-pdf' && el.files && el.files[0]) { const f = el.files[0]; el.value = ''; try { const pdf = await pdfToBase64(f); readEvents({pdf}); } catch (err) { toast(err.message || "Couldn't open that PDF. Try again.", 5000); } return; }
   if (el.dataset.change === 'ev-photo' && el.files && el.files.length) { const files = [...el.files].slice(0, 4); el.value = ''; try { const imgs = await Promise.all(files.map(f => photoToBase64(f, 1600))); readEvents({images: imgs}); } catch (err) { toast(err.message || "Couldn't open that photo. Try again.", 5000); } return; }
   if (el.dataset.change === 'ev-smart') { const raw = el.value; smartFill(el.form); if (raw.trim().split(/\s+/).length >= 5 && el.form.dataset.tidied !== raw) { el.form.dataset.tidied = raw; aiTidyEvent(el.form, raw); } return; }
   if (el.dataset.change === 'rep-toggle') { const box = el.form.querySelector('.repbox'); box.hidden = !el.checked; repRefresh(el.form); return; }

@@ -29,7 +29,7 @@ function askContext() {
 }
 function askLine(a) {
   const w = a.who && askWho(a.who);
-  if (a.type === 'event') return `${a.title} · ${askDay(a.date)}${a.last_date && a.last_date !== a.date ? '–' + askDay(a.last_date) : ''}${a.all_day || !a.start ? '' : ' ' + a.start}${w ? ' · ' + w.name : ''}`;
+  if (a.type === 'event') return `${a.title} · ${askDay(a.date)}${a.last_date && a.last_date !== a.date ? '–' + askDay(a.last_date) : ''}${a.all_day || !a.start ? '' : ' ' + a.start}${a.repeat ? ' · ' + repeatText(a.repeat, a.date) : ''}${w ? ' · ' + w.name : ''}`;
   if (a.type === 'todo') return a.text + (w ? ' → ' + w.name : '');
   if (a.type === 'grocery') return (a.items || []).join(', ');
   if (a.type === 'dinner') return `${askDay(a.date)}: ${a.title}`;
@@ -66,6 +66,7 @@ async function askSend(text) {
   if (!S._ask) return;
   if (r.error) { A2.log.push({who: 'ai', text: /busy|high demand|503|overload/i.test(r.error) ? 'The free AI is busy right now. Try again in a minute.' : r.error}); return askShow(); }
   const acts = (r.actions || []).filter(a => ASK_TYPES[a.type] && (a.type !== 'event' || (a.title && /^\d{4}-\d\d-\d\d$/.test(a.date || ''))) && (a.type !== 'dinner' || (a.title && /^\d{4}-\d\d-\d\d$/.test(a.date || ''))));
+  acts.forEach(a => { if (a.type === 'event') { const f = repeatFound(a.repeat, a.date, a.last_date); a.date = f.day; a.repeat = f.repeat; } });
   const msg = {who: 'ai', text: r.reply, acts}; A2.log.push(msg);
   if (acts.length && !askNeedsTap(acts)) { msg.undo = await askApply(acts); if (!msg.undo) msg.text += ' (That didn’t save. Try again.)'; }
   else if (acts.length) msg.pending = true;
@@ -83,7 +84,7 @@ async function askApply(acts) {
       let sa, ea;
       if (allDay) { sa = a.date + 'T00:00:00Z'; ea = addDaysKey(last, 1) + 'T00:00:00Z'; }
       else { sa = zonedISO(a.date, a.start); ea = endISO(a.date, a.start, a.end); }
-      const row = {id: uid(), household_id: S.hid, title: String(a.title).slice(0, 120), starts_at: sa, ends_at: ea, all_day: allDay, location: a.location || null, notes: a.notes || null, member_id: w ? w.id : null, member_ids: w ? [w.id] : []};
+      const row = {id: uid(), household_id: S.hid, title: String(a.title).slice(0, 120), starts_at: sa, ends_at: ea, all_day: allDay, location: a.location || null, notes: a.notes || null, member_id: w ? w.id : null, member_ids: w ? [w.id] : [], repeat: a.repeat || null};
       const {error} = await sb.from('local_events').insert(row); if (error) { fails++; continue; }
       S.localEvents.push(row); undo.events.push(row.id);
     } else if (a.type === 'todo' || a.type === 'grocery') {

@@ -542,6 +542,23 @@ function repeatText(R, startK) {
   const base = R.freq === 'day' ? 'Every day' : R.freq === 'week' ? (days.length === 5 && !days.includes(0) && !days.includes(6) ? 'Every weekday' : `Every ${dn}`) : R.freq === 'fortnight' ? `Every second ${dn}` : R.freq === 'month' ? (R.monthBy === 'weekday' ? `Monthly on the ${nth} ${DOWL[weekdayOfKey(startK)]}` : `Monthly on the ${d0}${[, 'st', 'nd', 'rd'][d0 % 10 > 3 || Math.floor(d0 / 10) === 1 ? 0 : d0 % 10] || 'th'}`) : 'Every year';
   return base + (R.until ? `, until ${fmtDay(R.until, {day: 'numeric', month: 'short'})}` : R.count ? `, ${R.count} times` : '');
 }
+// A repeat the AI or an emailed invite found → Skylike's own, or null when it doesn't hold up. The first day moves on to one it
+// happens on ("every Tuesday" from Monday the 1st starts on the 2nd), so hand back both.
+function repeatFound(r, day, lastday) {
+  const none = {day, repeat: null}; if (!r || typeof r !== 'object' || (lastday && lastday > day)) return none;
+  const freq = String(r.freq || '').toLowerCase(); if (!['day', 'week', 'fortnight', 'month', 'year'].includes(freq)) return none;
+  const R = {freq};
+  if (freq === 'week' || freq === 'fortnight') {
+    const days = [...new Set((Array.isArray(r.days) ? r.days : []).filter(d => d !== '' && d !== null).map(Number))].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+    R.days = days.length ? days : [weekdayOfKey(day)]; while (!R.days.includes(weekdayOfKey(day))) day = addDaysKey(day, 1);
+  }
+  if (freq === 'month' && r.by === 'weekday' && +day.slice(8) > 28) return none; // "the last Friday" isn't the same week every month
+  if (freq === 'month') R.monthBy = r.by === 'weekday' ? 'weekday' : 'date';
+  const until = r.until === 'term' ? termEndAfter(day) || addDaysKey(day, 70) : /^\d{4}-\d{2}-\d{2}$/.test(r.until || '') ? r.until : '', count = Math.round(+r.count) || 0;
+  if (until) R.until = until; else if (count > 1) R.count = Math.min(200, count);
+  const twice = occurrences({all_day: true, starts_at: day, repeat: R}, day, addDaysKey(day, 800)).length > 1;
+  return {day, repeat: twice ? R : null};
+}
 let _levKey = '', _levVal = [];
 function localEvs() {
   const rows = S.localEvents || [], sig = rows.map(r => r.id + r.starts_at + r.ends_at + r.title + (r.location || '') + (r.member_ids || []).join() + (r.repeat ? JSON.stringify(r.repeat) : '')).join('|') + dayKey(new Date());

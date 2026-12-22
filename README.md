@@ -16,11 +16,13 @@ A calm family screen for a wall tablet, with a phone companion. Today drawn as a
 | `js/01-core.js` … `js/11-boot.js` | The app, split by feature (core, render, views, setup, kids, kitchen, settings, shell, actions, calendar, boot). They share one global scope and load in order. |
 | `vendor/` | The Supabase library, kept in the repo rather than loaded from a CDN |
 | `tests/smoke.mjs` | Smoke test: every view on tablet and phone, the smart Add, and a clean boot. Runs on every push. |
-| `tests/sync.mjs` | The real app, signed in to a stand-in database (`tests/fake-supabase.mjs`): deletions reach other screens, changes without signal, opening offline, Undo, late and long events |
-| `tests/calendar.mjs` | Runs the calendar sync for real: writes only what changed, and one stuck calendar doesn't hold up the rest |
+| `tests/sync.mjs` | The real app, signed in to a stand-in database (`tests/fake-supabase.mjs`): deletions reach other screens, changes without signal, opening offline, Undo, late and long events, a PDF newsletter |
+| `tests/calendar.mjs` | Runs the calendar sync for real: writes only what changed, times with no time zone, repeating invites, and one stuck calendar doesn't hold up the rest |
+| `tests/ai.mjs` | Runs the AI function for real against a pretend Gemini: what is sent for a PDF, and the messages when it can't be read |
 | `tests/shots.mjs` | Before and after pictures of every screen at four sizes against the live version; fails if a control is cut off or covered |
 | Supabase (Sydney) | Sign-in, database with row level security, live sync, photo storage |
-| `supabase/functions/calendar` | Syncs calendar links (iCal) and the optional two-way bridge every 5 minutes |
+| `supabase/functions/calendar` | Syncs calendar links (iCal) and the optional two-way bridge every 5 minutes. A time with no time zone is read in the calendar's own zone, or else the household's |
+| `supabase/functions/ai` | The AI helper: reads words, photos and PDFs into events, plans meals, and answers Ask Skylike |
 | `apps-script/bridge.gs` | Runs in a parent's Google account; reads and writes their calendars |
 | `.github/workflows` | Tests on every push; daily keep-alive ping; optional weekly encrypted backup |
 

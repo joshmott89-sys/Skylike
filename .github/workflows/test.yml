@@ -45,7 +45,7 @@ jobs:
           npm install --no-save playwright@1.63.0
           npx playwright install --with-deps --only-shell chromium
       - run: node tests/sync.mjs
-  functions: # the calendar sync, run for real against the stand-in database
+  functions: # the calendar sync and the AI reader, run for real against the stand-in database
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -55,6 +55,7 @@ jobs:
           node-version: 22
       - uses: denoland/setup-deno@v2
       - run: node tests/calendar.mjs
+      - run: node tests/ai.mjs
   screens: # every main screen, live version beside this one, at the sizes the families use
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -77,7 +78,7 @@ jobs:
       - name: Take the pictures and compare
         env:
           SIZES: ${{ matrix.size }}
-          FULL: cal-week,lists-todo,settings,home-lists,delete-a-note,no-signal,late-event,repeating-event,late-and-long
+          FULL: cal-week,lists-todo,settings,home-lists,delete-a-note,no-signal,late-event,repeating-event,late-and-long,import,found-events
         run: |
           git worktree add /tmp/live origin/main
           python3 -m http.server 8080 >/dev/null 2>&1 &

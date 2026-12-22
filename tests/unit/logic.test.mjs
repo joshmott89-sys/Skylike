@@ -1,6 +1,8 @@
 // The parts that decide what gets kept, merged and written. Run with: node --test tests/unit
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import vm from 'node:vm';
 import { calendarChanges } from '../../supabase/functions/calendar/changes.js';
+import { wallOffset, zoneName } from '../../supabase/functions/calendar/zones.js';
+import { simpleRepeat } from '../../supabase/functions/calendar/repeats.js';
 const ctx = vm.createContext({ console, URL, Response, Headers, crypto, setTimeout, localStorage: { getItem: () => null }, S: {} });
 vm.runInContext(fs.readFileSync(new URL('../../js/00-outbox.js', import.meta.url), 'utf8') + '\n;this.diff = settingsDiff; this.apply = settingsApply; this.obOp = obOp; var uid = () => "new-id";', ctx);
 const plain = x => JSON.parse(JSON.stringify(x)), merge = (base, mine, theirs) => plain(ctx.apply(theirs, ctx.diff(base, mine)));
@@ -30,3 +32,16 @@ test('calendar: nothing changed, nothing written', () => assert.deepEqual(calend
 test('calendar: writes only the new and the changed', () => assert.deepEqual(calendarChanges([row('a'), row('b', { title: 'Swimming' }), row('n')], [kept('a'), kept('b')], new Set(['c1']), win).write.map(r => r.event_id), ['b', 'n']));
 test('calendar: removes what is gone, but not from a calendar that did not answer', () => { assert.deepEqual(calendarChanges([], [kept('a')], new Set(['c1']), win).remove, ['id-a']); assert.deepEqual(calendarChanges([], [kept('a')], new Set(), win).remove, []); });
 test('calendar: the same event twice is written once, and older events are left alone', () => { assert.equal(calendarChanges([row('a'), row('a')], [], new Set(['c1']), win).write.length, 1); assert.deepEqual(calendarChanges([], [kept('a', { starts_at: '2026-12-01T00:00:00Z' })], new Set(['c1']), win).remove, []); });
+
+test('time zones: Perth all year, Sydney with and without daylight saving, and the hour that happens twice', () => {
+  const h = (tz, ...t) => wallOffset(tz, Date.UTC(...t)) / 3600;
+  assert.deepEqual([h('Australia/Perth', 2027, 0, 5, 9), h('Australia/Perth', 2027, 6, 5, 9), h('Australia/Sydney', 2027, 0, 5, 9), h('Australia/Sydney', 2027, 6, 5, 9)], [8, 8, 11, 10]);
+  assert.deepEqual([h('Australia/Sydney', 2027, 3, 4, 1), h('Australia/Sydney', 2027, 3, 4, 2, 30), h('Australia/Sydney', 2027, 3, 4, 4), h('Australia/Sydney', 2027, 9, 3, 1), h('Australia/Sydney', 2027, 9, 3, 4)], [11, 11, 10, 10, 11]);
+});
+test('time zones: a proper name, with or without a path in front, and nothing else', () => assert.deepEqual(['Australia/Perth', '/example.org/20240101_1/Australia/Perth', 'W. Australia Standard Time', 'Nowhere/Land', '', null].map(zoneName), ['Australia/Perth', 'Australia/Perth', '', '', '', '']));
+test('repeat rules: kept when Skylike can say the same thing, listed date by date when it cannot', () => {
+  const r = (freq, parts = {}, o = {}, until = '') => simpleRepeat({ freq, parts, interval: 1, ...o }, '2027-02-02', until); // a Tuesday, the first of its month
+  assert.deepEqual(r('WEEKLY'), { freq: 'week', days: [2] }); assert.deepEqual(r('WEEKLY', { BYDAY: ['TH', 'TU'] }, {}, '2027-04-08'), { freq: 'week', days: [2, 4], until: '2027-04-08' });
+  assert.deepEqual(r('WEEKLY', {}, { interval: 2, count: 5 }), { freq: 'fortnight', days: [2], count: 5 }); assert.deepEqual(r('MONTHLY', { BYDAY: ['1TU'] }), { freq: 'month', by: 'weekday' }); assert.deepEqual(r('MONTHLY'), { freq: 'month', by: 'date' }); assert.deepEqual(r('YEARLY', { BYMONTH: [2] }), { freq: 'year' });
+  for (const x of [r('WEEKLY', {}, { interval: 3 }), r('MONTHLY', { BYDAY: ['-1TU'] }), r('WEEKLY', { BYDAY: ['MO'] }), r('WEEKLY', { BYDAY: ['TU', 'SU'] }, { interval: 2 }), r('DAILY', { BYHOUR: [9] }), r('MONTHLY', { BYDAY: ['TU'], BYSETPOS: [1] }), r('WEEKLY', {}, { count: 1 })]) assert.equal(x, null);
+});

@@ -220,6 +220,7 @@ const A = {
   'mic'(el) { listen(t => { const inp = $(el.dataset.target); if (!inp) return; inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + t; inp.dispatchEvent(new Event('input', {bubbles: true})); if (inp.id === 'ev-title') { smartFill(inp.form); aiTidyEvent(inp.form, inp.value); } if (el.dataset.submit) submitForm(inp.closest('form')); }, el); },
   'ev-import'() { eventImportSheet(); },
   'ev-voice'(el) { listen(t => readEvents({text: t}, t), el); toast('Listening… say what\'s on, e.g. “Swimming Saturday 9am at Craigie”', 3500); },
+  'ev-pick-all'() { const on = !S._evReview.some(d => !d.off); S._evReview.forEach(d => { d.off = !on; }); document.querySelectorAll('.evrev input[name="pick"]').forEach(x => { x.checked = on; }); const b = document.querySelector('.evall'); if (b) b.textContent = on ? 'Untick all' : 'Tick all'; },
   'ev-draft-edit'(el) { const [d] = S._evReview.splice(+el.dataset.i, 1); if (!d) return; S._evDraft = d; eventForm(null); },
   async 'fq-as-todo'() { const t = S._fqText || S._evFallback; S._evReview = null; S._evFallback = ''; closeSheet(); if (!t) return; const f = document.createElement('form'); const i = document.createElement('input'); i.name = 'text'; i.value = t; f.appendChild(i); f.text = i; S._fqForce = true; await F.fquick(f); S._fqForce = false; },
   'brief-say'() {

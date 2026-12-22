@@ -148,6 +148,14 @@ function parseEventText(raw, baseDay) {
   if (title) out.title = title.charAt(0).toUpperCase() + title.slice(1);
   return out;
 }
+// Put a repeat into the event form, the way a person would by tapping it in
+function fillRepeat(f, R) {
+  f.rep_on.checked = true; f.querySelector('.repbox').hidden = false; f.rep_freq.value = R.freq; f.querySelectorAll('[data-act="rep-freq"]').forEach(b => b.classList.toggle('on', b.dataset.v === R.freq));
+  if (R.days) { f.rep_days.value = R.days.join(','); f.querySelectorAll('.dow').forEach(b => { const on = R.days.includes(+b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); } else f.rep_days.value = '';
+  if (R.monthBy) f.querySelectorAll('[name="rep_mby"]').forEach(x => { x.checked = x.value === R.monthBy; });
+  if (R.until) { f.rep_end.value = R.until === termEndAfter(f.day.value) ? 'term' : 'date'; f.rep_until.value = R.until; } else if (R.count) { f.rep_end.value = 'count'; f.rep_count.value = R.count; }
+  repRefresh(f);
+}
 function smartFill(f) {
   const inp = f.title; if (!inp || !inp.value.trim() || inp.dataset.parsed === inp.value) return;
   if (/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i.test(inp.value)) inp.value = spokenTimes(inp.value);
@@ -157,9 +165,7 @@ function smartFill(f) {
   if (r.start && f.start) { const toM = v => +v.slice(0, 2) * 60 + +v.slice(3, 5), dur = Math.max(15, ((toM(f.end.value || '00:00') - toM(f.start.value || '00:00') + 1440) % 1440) || 60); f.start.value = r.start; f.start.dataset.prev = r.start; f.end.value = r.end || (n => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'))((toM(r.start) + dur) % 1440); if (f.allday && f.allday.checked) { f.allday.checked = false; const tm = f.querySelector('.evtimes'); if (tm) tm.hidden = false; } done.push(fmtTime(new Date(zonedISO(f.day.value, r.start))) + (r.end ? '–' + fmtTime(new Date(zonedISO(f.day.value, r.end))) : '')); }
   if (r.who && f.who) { const cal = f.calendar; if (cal && cal.value !== 'skylike' && [...cal.options].some(o => o.value === 'skylike') && !twoWayCals().length) cal.value = 'skylike';
     const w = f.querySelector('.evwho'); if (w) w.hidden = false; f.who.value = r.who.join(','); f.querySelectorAll('[data-act="who-tog"]').forEach(b => { const on = r.who.includes(b.dataset.m); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); done.push(andList(r.who.map(id => memberById(id).name))); }
-  if (r.repeat && f.rep_on) { f.rep_on.checked = true; f.querySelector('.repbox').hidden = false; f.rep_freq.value = r.repeat.freq; f.querySelectorAll('[data-act="rep-freq"]').forEach(b => b.classList.toggle('on', b.dataset.v === r.repeat.freq));
-    if (r.repeat.days) { f.rep_days.value = r.repeat.days.join(','); f.querySelectorAll('.dow').forEach(b => { const on = r.repeat.days.includes(+b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); } else f.rep_days.value = '';
-    repRefresh(f); done.push(repeatText(Object.assign({}, r.repeat), f.day.value).toLowerCase()); }
+  if (r.repeat && f.rep_on) { fillRepeat(f, r.repeat); done.push(repeatText(Object.assign({}, r.repeat), f.day.value).toLowerCase()); }
   if (r.location && f.location && !f.location.value.trim()) { f.location.value = r.location; f.querySelectorAll('.locf .chip3').forEach(c => c.classList.toggle('on', normLoc(c.dataset.name) === normLoc(r.location))); done.push(r.location); }
   if (done.length && r.title) inp.value = r.title;
   inp.dataset.parsed = inp.value; endHint(f);
@@ -172,13 +178,14 @@ async function aiTidyEvent(f, raw) {
   const touched = new Set(); f.addEventListener('input', e => e.target.name && touched.add(e.target.name)); f.addEventListener('change', e => e.target.name && e.isTrusted && touched.add(e.target.name));
   const h = f.querySelector('.smarthint'), was = h ? h.innerHTML : '';
   if (h) { h.hidden = false; h.innerHTML = icon('sparkle', 'xs') + ' Tidying it up…'; }
-  const k = dayKey(new Date());
-  const r = await callAI({action: 'event_parse', today: k, weekday: fmtDay(k, {weekday: 'long'}), people: S.members.map(m => m.name),
+  const rep0 = f.rep_on ? JSON.stringify(repeatFrom(f)) : '';
+  const r = await callAI({...readAsk(),
     text: raw + '\n(The title must be 2 to 5 words saying just what it is, e.g. "Stump grinder" or "Dentist". Leave the day, time, people and place out of the title.)'}).catch(() => ({}));
   if (!document.body.contains(f)) return;
   const e = (r.events || []).find(x => x && x.title && /^\d{4}-\d{2}-\d{2}$/.test(x.date || ''));
   if (!e) { if (h) { h.innerHTML = was; h.hidden = !was; } return; }
   const set = (name, v) => { if (v == null || v === '' || touched.has(name) || !f[name]) return false; f[name].value = v; return true; }, done = [];
+  const rep = repeatFound(e.repeat, e.date, e.last_date), repOk = rep.repeat && f.rep_on && !touched.has('day') && JSON.stringify(repeatFrom(f)) === rep0; if (repOk) e.date = rep.day;
   let title = String(e.title).trim(); const P = parseEventText(title); if (P.title && P.title.length >= 3 && P.title.length < title.length) title = P.title;
   if (set('title', title.slice(0, 120))) { f.title.dataset.parsed = f.title.value; done.push('title'); }
   if (set('day', e.date)) done.push(fmtDay(e.date, {weekday: 'short', day: 'numeric', month: 'short'}));
@@ -187,6 +194,7 @@ async function aiTidyEvent(f, raw) {
   if (!allDay && /^\d{2}:\d{2}$/.test(e.start || '')) { set('start', e.start); if (f.start) f.start.dataset.prev = e.start; const end = /^\d{2}:\d{2}$/.test(e.end || '') ? e.end : (m => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'))(+e.start.slice(0, 2) * 60 + +e.start.slice(3) + 60); set('end', end); done.push(fmtHM(e.start) + (e.end ? '–' + fmtHM(e.end) : '')); }
   endHint(f);
   if (allDay && e.last_date && e.last_date > e.date && f.lastday && !touched.has('lastday')) f.lastday.value = e.last_date;
+  if (repOk) { fillRepeat(f, rep.repeat); done.push(repeatText(rep.repeat, f.day.value).toLowerCase()); }
   if (set('location', String(e.location || '').slice(0, 120))) done.push(e.location);
   if (e.who && f.who && !touched.has('who')) { const m = S.members.find(x => x.name.toLowerCase() === String(e.who).toLowerCase()); if (m) { const w = f.querySelector('.evwho'); if (w) w.hidden = false; f.who.value = m.id; f.querySelectorAll('[data-act="who-tog"]').forEach(b => { const on = b.dataset.m === m.id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); done.push(m.name); } }
   if (set('notes', String(e.notes || '').slice(0, 300))) done.push('notes');
@@ -281,36 +289,47 @@ function listen(cb, el) {
 }
 const submitForm = f => { if (!f) return; if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', {cancelable: true, bubbles: true})); };
 
-/* Photo or words → calendar events: the AI reads a flyer, invite, school note or a sentence, then you check and add. */
+/* Photo, PDF or words → calendar events: the AI reads a flyer, invite, newsletter or a sentence, then you check and add. */
 // Quick add only treats it as an event when there's a clock time or an obvious appointment word ("call mum Friday" stays a to-do).
 const looksLikeAppointment = t => /\b\d{1,2}(:\d\d)?\s?(am|pm)\b|\b\d{1,2}:\d\d\b/i.test(t) || (/\b(party|appointment|appt|lesson|class|practice|training|game|match|recital|concert|dentist|doctor|gp|vaccination|playdate|play date|excursion|assembly|camp)\b/i.test(t) && looksLikeEvent(t));
 const looksLikeEvent = t => /\b(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(day)?\b|\btomorrow\b|\btonight\b|\bnext (week|mon|tue|wed|thu|fri|sat|sun)|\b\d{1,2}(:\d\d)?\s?(am|pm)\b|\b\d{1,2}(st|nd|rd|th)\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}\b/i.test(t);
+// What the AI needs to know to read dates: today, who's in the family, and their school terms
+const readAsk = () => { const k = dayKey(new Date()); return {action: 'event_parse', today: k, weekday: fmtDay(k, {weekday: 'long'}), people: S.members.map(m => m.name), terms: schoolTerms().filter(t => t[1] >= k).slice(0, 5)}; };
+// One event the AI or an email found → a row to check before it's added
+function foundEvent(e) {
+  const hm = t => /^\d{2}:\d{2}$/.test(t || '') ? t : '', lastday = /^\d{4}-\d{2}-\d{2}$/.test(e.last_date || '') && e.last_date > e.date ? e.last_date : '', {day, repeat} = repeatFound(e.repeat, e.date, lastday);
+  return {title: String(e.title).slice(0, 120), day, lastday, repeat, start: hm(e.start), end: hm(e.end), all_day: !!e.all_day || !hm(e.start), location: e.location || '', notes: e.notes || e.note || '', who: ((S.members.find(m => e.who && m.name.toLowerCase() === String(e.who).toLowerCase())) || {}).id || ''};
+}
 async function readEvents(payload, fallbackText) {
   if (!S.aiOn) { if (fallbackText) { S._evDraft = {title: fallbackText.slice(0, 120)}; return eventForm(null); } return toast('Turn on the AI helper first (Settings → Kitchen).', 4000); }
-  sheet(`<div class="reading"><div class="spin" aria-hidden="true"></div><h2>Reading it…</h2><p class="help">Looking for dates, times and places.</p></div>`, {focus: false});
-  const now = new Date(), k = dayKey(now);
+  sheet(`<div class="reading"><div class="spin" aria-hidden="true"></div><h2>Reading it…</h2><p class="help">Looking for dates, times and places.${payload.pdf ? ' A long newsletter can take a minute.' : ''}</p></div>`, {focus: false});
   const hint = '\n(Each title must be 2 to 5 words saying just what it is, e.g. "Stump grinder" or "Mia\'s party". Leave the day, time, people and place out of the title.)';
-  const r = await callAI(Object.assign({action: 'event_parse', today: k, weekday: fmtDay(k, {weekday: 'long'}), people: S.members.map(m => m.name)}, payload, payload.text ? {text: payload.text + hint} : {}));
+  const r = await callAI(Object.assign(readAsk(), payload, payload.text ? {text: payload.text + hint} : {}));
   if (r.error) { closeSheet(); return toast(r.error, 5000); }
-  const evs = (r.events || []).filter(e => e && e.title && /^\d{4}-\d{2}-\d{2}$/.test(e.date || ''));
-  if (!evs.length) { closeSheet(); if (fallbackText) { S._fqText = fallbackText; return sheet(`<h2>No date found</h2><p class="help">I couldn't find a date or time in “${esc(fallbackText)}”.</p><div class="row"><button class="btn" data-act="fq-as-todo">Add it as a to-do</button><button class="btn ghost" data-act="close-sheet">Cancel</button></div>`); } return toast("Couldn't find any dates in that. Try a clearer photo, or type it in.", 5000); }
+  const found = (r.events || []).filter(e => e && e.title && /^\d{4}-\d{2}-\d{2}$/.test(e.date || '')), today = dayKey(new Date());
+  // a newsletter is often read after some of its dates have gone
+  const ahead = d => d.repeat ? occurrences({all_day: true, starts_at: d.day, repeat: d.repeat}, today, addDaysKey(today, 400)).length : (d.lastday || d.day) >= today;
+  const evs = found.map(foundEvent).filter(d => !(payload.pdf || payload.images) || ahead(d));
+  if (!evs.length && (found.length || r.past)) { closeSheet(); return toast('Every date in that has already passed, so there is nothing to add.', 5000); }
+  if (!evs.length) { closeSheet(); if (fallbackText) { S._fqText = fallbackText; return sheet(`<h2>No date found</h2><p class="help">I couldn't find a date or time in “${esc(fallbackText)}”.</p><div class="row"><button class="btn" data-act="fq-as-todo">Add it as a to-do</button><button class="btn ghost" data-act="close-sheet">Cancel</button></div>`); } return toast(payload.pdf ? "Couldn't find any dates in that PDF. Try a screenshot of the page, or type it in." : "Couldn't find any dates in that. Try a clearer photo, or type it in.", 5000); }
   const shortT = t => { t = String(t).trim(); const P = parseEventText(t); return P.title && P.title.length >= 3 && P.title.length < t.length && (P.day || P.start || P.all_day) ? P.title : t; };
-  S._evReview = evs.map(e => ({title: shortT(e.title).slice(0, 120), day: e.date, lastday: /^\d{4}-\d{2}-\d{2}$/.test(e.last_date || '') && e.last_date > e.date ? e.last_date : '', start: /^\d{2}:\d{2}$/.test(e.start || '') ? e.start : '', end: /^\d{2}:\d{2}$/.test(e.end || '') ? e.end : '', all_day: !!e.all_day || !/^\d{2}:\d{2}$/.test(e.start || ''), location: e.location || '', notes: e.notes || '', who: ((S.members.find(m => e.who && m.name.toLowerCase() === String(e.who).toLowerCase())) || {}).id || ''}));
+  S._evReview = evs.map(d => ({...d, title: shortT(d.title)}));
   S._evFallback = fallbackText || ''; reviewSheet();
 }
 function reviewSheet() {
   const L = S._evReview || []; if (!L.length) return closeSheet();
   const cals = twoWayCals(), me = meMember(), mine = cals.find(c => me && c.member_id === me.id) || cals[0];
-  sheet(`<h2>Found ${L.length} event${L.length === 1 ? '' : 's'}</h2><p class="help">Untick anything you don't want, tap Edit to fix details.</p>
-    <form data-form="ev-import-save"><ul class="evrev">${L.map((d, i) => `<li><label class="evpick"><input type="checkbox" name="pick" value="${i}" checked><span><b>${esc(d.title)}</b><small>${esc(fmtDay(d.day, {weekday: 'short', day: 'numeric', month: 'short'}))}${d.lastday ? ' to ' + esc(fmtDay(d.lastday, {weekday: 'short', day: 'numeric', month: 'short'})) : ''}${d.lastday ? '' : d.all_day ? ' · all day' : ' · ' + esc(fmtTime(new Date(zonedISO(d.day, d.start))))}${d.location ? ' · ' + esc(d.location) : ''}</small>${d.notes ? `<small class="evn">${esc(d.notes)}</small>` : ''}</span></label><button type="button" class="btn soft sm" data-act="ev-draft-edit" data-i="${i}">Edit</button></li>`).join('')}</ul>
+  sheet(`<h2>Found ${L.length} event${L.length === 1 ? '' : 's'}</h2><p class="help">Untick anything you don't want, tap Edit to fix details.${L.length > 6 ? ` <button type="button" class="linkbtn evall" data-act="ev-pick-all">${L.some(d => !d.off) ? 'Untick all' : 'Tick all'}</button>` : ''}</p>
+    <form data-form="ev-import-save"><ul class="evrev">${L.map((d, i) => `<li><label class="evpick"><input type="checkbox" name="pick" value="${i}" data-change="ev-pick" ${d.off ? '' : 'checked'}><span><b>${esc(d.title)}</b><small>${esc(fmtDay(d.day, {weekday: 'short', day: 'numeric', month: 'short'}))}${d.lastday ? ' to ' + esc(fmtDay(d.lastday, {weekday: 'short', day: 'numeric', month: 'short'})) : ''}${d.lastday ? '' : d.all_day ? ' · all day' : ' · ' + esc(fmtTime(new Date(zonedISO(d.day, d.start))))}${d.location ? ' · ' + esc(d.location) : ''}</small>${d.repeat ? `<small class="evrp">${icon('repeat', 'xs')} ${esc(repeatText(d.repeat, d.day))}</small>` : ''}${d.notes ? `<small class="evn">${esc(d.notes)}</small>` : ''}</span></label><button type="button" class="btn soft sm" data-act="ev-draft-edit" data-i="${i}">Edit</button></li>`).join('')}</ul>
     <label class="lbl">Add to <select class="input" name="calendar">${cals.map(c => `<option value="${c.id}" ${mine && c.id === mine.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="skylike" ${!mine ? 'selected' : ''}>Skylike only (just this family)</option></select></label>
     <div class="row" style="margin-top:12px"><button class="btn">Add to calendar</button>${S._evFallback ? '<button type="button" class="btn ghost" data-act="fq-as-todo">It\'s a to-do instead</button>' : '<button type="button" class="btn ghost" data-act="close-sheet">Cancel</button>'}</div></form>`, {focus: false});
 }
 function nextDraft() { if (S._evReview && S._evReview.length) reviewSheet(); }
 function eventImportSheet() {
-  sheet(`<h2>Add from a photo or words</h2><p class="help">Snap a party invite, school newsletter or flyer, or just say what's on. You check everything before it's added.</p>
+  sheet(`<h2>Add from a photo, PDF or words</h2><p class="help">Snap a party invite or flyer, pick a school newsletter, or just say what's on. You check everything before it's added.</p>
     <div class="scanpick"><label class="btn">${icon('camera')} Take a photo<input type="file" accept="image/*" capture="environment" data-change="ev-photo" hidden></label>
-    <label class="btn ghost">Choose photos or screenshots<input type="file" accept="image/*" multiple data-change="ev-photo" hidden></label>
+    <label class="btn ghost">${icon('photo')} Choose photos or screenshots<input type="file" accept="image/*" multiple data-change="ev-photo" hidden></label>
+    <label class="btn ghost">${icon('note')} Choose a PDF<input type="file" accept="application/pdf,.pdf" data-change="ev-pdf" hidden></label>
     ${canListen() ? `<button class="btn ghost" data-act="ev-voice">${icon('mic')} Say it</button>` : ''}</div>
     <form data-form="ev-text" style="margin-top:14px"><textarea class="input" name="text" rows="3" maxlength="6000" placeholder="Or paste an email or message, e.g. “Mia's party Sat 14th 2-4pm at Bounce Malaga”"></textarea><button class="btn soft" style="margin-top:8px">Find the events</button></form>`, {focus: false});
 }
