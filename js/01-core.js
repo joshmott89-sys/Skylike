@@ -408,6 +408,7 @@ function subscribe() {
   });
 }
 function applyChange(table, p) {
+  if (p.table && p.table !== table) return; // while a connection is being remade, a change can reach the wrong listener
   if (table === 'commands') { if (p.eventType === 'INSERT') runCommand(p.new); return; }
   const key = KEY_OF[table]; const arr = S[key];
   if (p.eventType === 'DELETE') { if (!arr.some(r => r.id === p.old.id)) return; S[key] = arr.filter(r => r.id !== p.old.id); }

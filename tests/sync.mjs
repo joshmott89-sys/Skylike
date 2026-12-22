@@ -21,7 +21,7 @@ async function device(db, { kind = 'tablet', view = 'lists', sw = false, w = 118
   await c.route(SB + '/**', async r => { const q = r.request(), res = D.off ? null : await db.handle(q.method(), q.url(), q.headers(), q.postData() || ''); return res ? r.fulfill(res) : r.abort('internetdisconnected'); });
   await c.routeWebSocket(/supabase\.co\/realtime/, ws => { if (D.off) return ws.close(); const s = db.socket(m => ws.send(m)); D.socks.add(ws); ws.onMessage(m => s.message(m)); ws.onClose(() => { s.close(); D.socks.delete(ws); }); });
   D.open = async (q = '') => { const p = D.p = await c.newPage(); p.on('pageerror', e => { D.errs.push(e.message); console.log('page error:', String(e.stack).split('\n').slice(0, 5).join(' < ')); }); p.on('dialog', d => d.accept()); p.on('console', m => { if (m.type() === 'warning') console.log('warn:', m.text().slice(0, 700)); }); await p.goto(BASE + '?view=' + view + q).catch(e => console.log('open said:', e.message.split('\n')[0])); // when the saved copy opens instead, Playwright still reports the failed download
-    await p.evaluate(() => { const real = applyChange; window.applyChange = (t, m) => { try { real(t, m); } catch (e) { console.warn(t, JSON.stringify(m).slice(0, 600)); throw e; } }; }); await p.waitForSelector('#main', { timeout: 15000 }); return p; };
+    await p.waitForSelector('#main', { timeout: 15000 }); return p; };
   D.live = () => D.p.waitForFunction(() => S.realtime === 'live' && S.lastData, null, { timeout: 15000 });
   D.lose = () => { D.off = true; D.socks.forEach(s => s.close()); D.socks.clear(); }; D.regain = async () => { D.off = false; await D.p.evaluate(() => window.dispatchEvent(new Event('online'))); };
   D.until = (fn, arg) => D.p.waitForFunction(fn, arg, { timeout: 8000 }).then(() => true, () => false);
@@ -49,7 +49,7 @@ const parts = {
     // the answer got lost, so it is sent twice: still one row
     const r = await p.evaluate(async () => { obAdd({ method: 'POST', path: '/rest/v1/notes', table: 'notes', prefer: '', body: JSON.stringify({ id: 'dup', household_id: S.hid, text: 'x', color: 'sand' }) }, false); await obFlush(); obAdd({ method: 'POST', path: '/rest/v1/notes', table: 'notes', prefer: '', body: JSON.stringify({ id: 'dup', household_id: S.hid, text: 'x', color: 'sand' }) }, false); return obFlush(); });
     check(r.sent === 1 && !r.lost && db.table('notes').filter(n => n.id === 'dup').length === 1, 'sent twice, saved once');
-    db.fail = 503; await p.click('[data-act="toggle-item"][data-id="i1"]'); check(await phone.until(() => obMine().length === 1), 'a busy server: the change waits'); db.fail = null; await p.evaluate(() => obFlush()); check(await waitFor(() => !db.table('list_items').find(i => i.id === 'i1').done), 'then arrives');
+    db.fail = 503; await p.evaluate(() => A['toggle-item']({ dataset: { id: 'i1' } })); check(await phone.until(() => obMine().length === 1), 'a busy server: the change waits'); db.fail = null; await p.evaluate(() => obFlush()); check(await waitFor(() => !db.table('list_items').find(i => i.id === 'i1').done), 'then arrives');
     check(!phone.errs.length, 'no errors', phone.errs.join('; '));
   },
   async wall() { // 3. a week of taps across tables with no signal, then what the kids' stars and pantry look like
