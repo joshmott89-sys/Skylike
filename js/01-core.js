@@ -177,7 +177,8 @@ function snapshot() {
   if (JSON.stringify(snap).length > 1.5e6) { snap.members = S.members.map(m => Object.assign({}, m, {photo: null})); if (JSON.stringify(snap).length > 1.5e6) ['recipes', 'travel', 'history'].forEach(k => { delete snap[k]; }); }
   LS.set('snap:' + S.hid, snap);
 }
-let snapT; const saveSnap = () => { clearTimeout(snapT); snapT = setTimeout(snapshot, 800); };
+let snapT; const saveSnap = () => { clearTimeout(snapT); snapT = setTimeout(() => { snapT = 0; snapshot(); }, 800); };
+window.addEventListener('pagehide', () => { if (snapT) { clearTimeout(snapT); snapT = 0; snapshot(); } }); // closed within the second: keep that change too
 function restoreSnap() {
   const s = S.hid && LS.get('snap:' + S.hid, null); if (!s) return false;
   SNAP.forEach(k => { if (s[k] != null) S[k] = s[k]; }); S.lastData = s.at;
@@ -816,6 +817,6 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { keepAwake(); if (S.hid) loadAll().then(render).catch(() => {}); } });
 window.addEventListener('online', () => { S.online = true; renderRail(); if (S.hid) loadAll().then(render).catch(() => {}); });
 // A supermarket dead spot often never says it's offline, so also check now and then while something is waiting.
-setInterval(() => { if (DEMO || !S.hid || !S.session) return; if (obMine().length) obFlush().then(r => { if (r.sent && !obMine().length) loadAll().then(render).catch(() => {}); }); else if (S._loadFailed && navigator.onLine) loadAll().then(render).catch(() => {}); }, 20e3);
+setInterval(() => { if (DEMO || !S.session) return; if (!S.hid) { if (S._loadFailed) start(); return; } if (obMine().length) obFlush().then(r => { if (r.sent && !obMine().length) loadAll().then(render).catch(() => {}); }); else if (S._loadFailed && navigator.onLine) loadAll().then(render).catch(() => {}); }, 20e3);
 window.addEventListener('offline', () => { S.online = false; renderRail(); });
 

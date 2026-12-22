@@ -53,6 +53,8 @@ function renderGate() {
     <p class="err" id="gate-err" role="alert"></p></div></div>`;
 }
 function renderOnboard() {
+  // this device belongs to a household but has no copy of it yet (or can't find out): don't offer to set up a new one
+  if (S.hid || S._loadFailed) { $('#app').innerHTML = `<div class="gate" style="grid-column:1/-1"><div class="card"><div class="logo" aria-hidden="true"></div><h1>${S._loadFailed ? 'No signal' : 'Opening'}</h1><p role="status">${S._loadFailed ? "Skylike can't reach the internet. It will open by itself when it's back." : 'Getting your week.'}</p></div></div>`; return; }
   const joinCode = new URLSearchParams(location.search).get('join'); if (joinCode && !S._onboard) S._onboard = 'join';
   const mode = S._onboard || 'choose';
   $('#app').innerHTML = `<div class="gate" style="grid-column:1/-1"><div class="card"><div class="logo" aria-hidden="true"></div>
