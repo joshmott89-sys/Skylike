@@ -486,6 +486,7 @@ body.night .ev.next .when{color:var(--apricot)}
 .empty b{display:block;color:var(--ink-2);font-size:20px;margin-bottom:4px}
 .items{list-style:none;margin:0;padding:0;overflow:auto}
 .item{display:flex;align-items:center;gap:14px;padding:6px 2px;font-size:19px;font-weight:600;border-bottom:1px solid var(--line)}
+.item:has(.who){min-height:59px}
 .item:last-child{border-bottom:0}
 .check{position:relative;width:38px;height:38px;border-radius:11px;border:2.5px solid var(--ink-3);background:transparent;display:grid;place-items:center;flex:none;padding:0;transition:background .15s,border-color .15s}
 .check::after{content:"";position:absolute;inset:-6px -10px} /* the tap area is the whole row high and wider than the box you see */
@@ -674,11 +675,11 @@ body.night .hero .leave{color:var(--apricot)}
 .update-bar svg{width:20px;height:20px;flex:none}
 .update-bar b{font-weight:800;margin-right:8px}
 .update-bar span{white-space:nowrap}
-.toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--ground);padding:12px 18px;border-radius:14px;font-weight:650;z-index:60;box-shadow:var(--shadow);max-width:90vw}
-.toast.undo{display:flex;align-items:center;gap:6px;padding:6px 6px 6px 18px;width:max-content}
+.toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--ground);padding:12px 18px;border-radius:14px;font-weight:650;z-index:60;box-shadow:var(--shadow);width:max-content;max-width:min(90vw,560px)}
+.toast.undo{display:flex;align-items:center;gap:6px;padding:6px 6px 6px 18px}
 .toast.undo span{overflow-wrap:anywhere}
 .toast.undo button{flex:none;border:0;background:color-mix(in srgb,var(--ground) 16%,transparent);color:inherit;font:inherit;font-weight:800;min-height:44px;padding:0 18px;border-radius:10px}
-@media (max-width:760px){.toast.undo{bottom:calc(84px + env(safe-area-inset-bottom))}}
+@media (max-width:760px){.toast{bottom:calc(84px + env(safe-area-inset-bottom))}} /* above the row of tabs, not over it */
 .evform .evnext{margin:0;color:var(--apricot-ink);font-weight:700}
 body.night .evform .evnext{color:var(--apricot)}
 
