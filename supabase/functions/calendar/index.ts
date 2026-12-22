@@ -49,28 +49,29 @@ function parseIcs(text: string, from: Date, to: Date, calId: string): any[] {
     groups.set(uid, g);
   }
   const out: any[] = [];
-  const add = (item: any, s: Date, e: Date, key: string) => {
+  // st and en are this date's own start and end: item's are the first date of the whole series
+  const add = (item: any, st: any, en: any, key: string) => {
+    const s = st.toJSDate(), e = (en || st).toJSDate();
     if (!(s < to && e > from)) return;
     if ((item.component.getFirstPropertyValue("status") || "").toUpperCase() === "CANCELLED") return;
-    const allDay = item.startDate.isDate;
+    const allDay = st.isDate;
     out.push({ calendarId: calId, key, title: item.summary || "", allDay,
-      start: allDay ? item.startDate.toString().slice(0, 10) + "T00:00:00Z" : s.toISOString(),
-      end: allDay ? (item.endDate ? item.endDate.toString().slice(0, 10) : item.startDate.toString().slice(0, 10)) + "T00:00:00Z" : e.toISOString(),
+      start: allDay ? st.toString().slice(0, 10) + "T00:00:00Z" : s.toISOString(),
+      end: allDay ? (en || st).toString().slice(0, 10) + "T00:00:00Z" : e.toISOString(),
       location: item.location || null });
   };
   for (const [uid, g] of groups) {
-    if (!g.master) { for (const v of g.ex) { const ev = new ICAL.Event(v); add(ev, ev.startDate.toJSDate(), ev.endDate.toJSDate(), uid + "@" + ev.startDate.toJSDate().getTime()); } continue; }
+    if (!g.master) { for (const v of g.ex) { const ev = new ICAL.Event(v); add(ev, ev.startDate, ev.endDate, uid + "@" + ev.startDate.toJSDate().getTime()); } continue; }
     const ev = new ICAL.Event(g.master, { exceptions: g.ex });
     if (ev.isRecurring()) {
       const it = ev.iterator(); let t: any, n = 0;
       while ((t = it.next()) && n++ < 5000) {
         if (t.toJSDate() > to) break;
         const d = ev.getOccurrenceDetails(t);
-        const s = d.startDate.toJSDate(), e = d.endDate.toJSDate();
-        if (e < from) continue;
-        add(d.item, s, e, uid + "@" + t.toJSDate().getTime());
+        if (d.endDate.toJSDate() < from) continue;
+        add(d.item, d.startDate, d.endDate, uid + "@" + t.toJSDate().getTime());
       }
-    } else add(ev, ev.startDate.toJSDate(), ev.endDate ? ev.endDate.toJSDate() : ev.startDate.toJSDate(), uid + "@" + ev.startDate.toJSDate().getTime());
+    } else add(ev, ev.startDate, ev.endDate, uid + "@" + ev.startDate.toJSDate().getTime());
   }
   return out;
 }

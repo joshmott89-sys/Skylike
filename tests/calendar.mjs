@@ -3,10 +3,13 @@ import http from 'http'; import { spawn } from 'child_process';
 import { fakeSupabase, HID, OTHER } from './fake-supabase.mjs';
 const fails = [], check = (ok, what, extra = '') => { if (!ok) fails.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok ? '' : ' ' + extra}`); }, wait = ms => new Promise(r => setTimeout(r, ms));
 const stamp = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10).replace(/-/g, '');
-// a yearly all-day event that began long ago: read with its first date, so it must not be written and deleted on every sync
-const BDAY = ['BEGIN:VEVENT', 'UID:bday', 'DTSTART;VALUE=DATE:20190601', 'DTEND;VALUE=DATE:20190602', 'RRULE:FREQ=YEARLY', 'SUMMARY:Birthday', 'END:VEVENT'];
-const ics = evs => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//', ...BDAY, ...evs.flatMap(([id, title, d, extra = []]) => ['BEGIN:VEVENT', `UID:${id}`, `DTSTART:${stamp(d)}T010000Z`, `DTEND:${stamp(d)}T020000Z`, `SUMMARY:${title}`, ...extra, 'END:VEVENT']), 'END:VCALENDAR', ''].join('\r\n');
-let A = [['a', 'Swim', 2], ['b', 'Dentist', 3], ['w', 'Class', 1, ['RRULE:FREQ=WEEKLY;COUNT=4']]], hang = false;
+// all-day events that repeat: a birthday from years ago, and a three-day trip every week with one week moved a day later
+const D = n => new Date(Date.now() + n * 864e5), dk = n => D(n).toISOString().slice(0, 10), bday = dk(20);
+const ALLDAY = () => ['BEGIN:VEVENT', 'UID:bday', `DTSTART;VALUE=DATE:2019${bday.slice(5, 7)}${bday.slice(8)}`, 'RRULE:FREQ=YEARLY', 'SUMMARY:Birthday', 'END:VEVENT',
+  'BEGIN:VEVENT', 'UID:trip', `DTSTART;VALUE=DATE:${stamp(6)}`, `DTEND;VALUE=DATE:${stamp(9)}`, 'RRULE:FREQ=WEEKLY;COUNT=3', 'SUMMARY:Trip', 'END:VEVENT',
+  'BEGIN:VEVENT', 'UID:trip', `RECURRENCE-ID;VALUE=DATE:${stamp(13)}`, `DTSTART;VALUE=DATE:${stamp(14)}`, `DTEND;VALUE=DATE:${stamp(17)}`, 'SUMMARY:Trip', 'END:VEVENT'];
+const ics = evs => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//', ...(allday ? ALLDAY() : []), ...evs.flatMap(([id, title, d, extra = []]) => ['BEGIN:VEVENT', `UID:${id}`, `DTSTART:${stamp(d)}T010000Z`, `DTEND:${stamp(d)}T020000Z`, `SUMMARY:${title}`, ...extra, 'END:VEVENT']), 'END:VCALENDAR', ''].join('\r\n');
+let allday = false; let A = [['a', 'Swim', 2], ['b', 'Dentist', 3], ['w', 'Class', 1, ['RRULE:FREQ=WEEKLY;COUNT=4']]], hang = false;
 const feed = http.createServer((q, r) => { if (q.url === '/slow' && hang) return; r.end(ics(q.url === '/slow' ? [['s', 'Slow one', 4]] : A)); }); await new Promise(r => feed.listen(9101, r));
 const db = fakeSupabase({ app_private: [{ id: 1, cron_secret: 'k' }], household_private: [], events_cache: [], calendars: [{ id: 'c1', household_id: HID, google_id: 'ics:f1', enabled: true }, { id: 'c2', household_id: OTHER, google_id: 'ics:f2', enabled: true }], calendar_feeds_private: [{ id: 'f1', household_id: HID, url: 'http://localhost:9101/fast' }, { id: 'f2', household_id: OTHER, url: 'http://localhost:9101/slow' }] });
 const api = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d); q.on('end', async () => { const x = await db.handle(q.method, 'http://localhost:9102' + q.url, q.headers, b); r.writeHead(x.status, x.headers); r.end(x.body); }); }); await new Promise(r => api.listen(9102, r));
@@ -17,5 +20,9 @@ const have = () => db.table('events_cache').filter(e => e.household_id === HID);
 let s = await sync(); check(s.writes.length === 7 && have().length === 6, 'first sync saves every event', JSON.stringify(s));
 s = await sync(); check(s.writes.length === 0 && s.dels === 0 && have().length === 6, 'nothing changed: writes no events at all', JSON.stringify(s.writes));
 A = [['a', 'Swimming', 2], A[2], ['n', 'New', 5]]; s = await sync(); check(s.writes.map(w => w.title).sort().join() === 'New,Swimming' && have().length === 6 && !have().some(e => e.title === 'Dentist'), 'writes only the renamed and the new one, and removes the one that went', JSON.stringify([s.writes, have().map(e => e.title)]));
+A = [['a', 'Swim club', 2]]; await sync(); allday = true; s = await sync(); const own = t => have().filter(e => e.title === t).map(e => [e.starts_at.slice(0, 10), e.ends_at.slice(0, 10), e.all_day]).sort();
+check(own('Birthday').length === 1 + (dk(385) <= dk(400) ? 1 : 0) && own('Birthday')[0][0] === bday && own('Birthday')[0][1] === new Date(Date.parse(bday) + 864e5).toISOString().slice(0, 10), "a birthday that began years ago shows on this year's day", JSON.stringify(own('Birthday')));
+check(JSON.stringify(own('Trip')) === JSON.stringify([[dk(6), dk(9), true], [dk(14), dk(17), true], [dk(20), dk(23), true]]), 'a repeating three-day trip shows on each of its dates, with the moved one moved', JSON.stringify(own('Trip')));
+s = await sync(); check(s.writes.length === 0 && s.dels === 0, 'and the next sync writes nothing', JSON.stringify(s.writes)); allday = false; await sync();
 hang = true; A = [['a', 'Swim club', 2]]; s = await sync(); check(s.ms < 20000 && have().length === 1 && have()[0].title === 'Swim club', `one family's stuck link doesn't stop the other's (${Math.round(s.ms / 1000)} s)`, JSON.stringify(s)); check(db.table('events_cache').some(e => e.title === 'Slow one'), 'and the stuck calendar keeps its old events'); check(/too long/.test((db.table('household_private').find(h => h.household_id === OTHER) || {}).last_sync_error || ''), 'with the reason noted');
 fn.kill(); feed.closeAllConnections(); feed.close(); api.closeAllConnections(); api.close(); console.log(fails.length ? `\n${fails.length} failed` : '\nALL CLEAN'); process.exit(fails.length ? 1 : 0);
