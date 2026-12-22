@@ -11,9 +11,14 @@ A calm family screen for a wall tablet, with a phone companion. Today drawn as a
 | --- | --- |
 | `index.html` | The page: icons, the app version (`APP_VERSION`), and the list of parts to load |
 | `css/app.css` | All styles |
+| `js/00-outbox.js` | Loads first. Keeps a change made without signal on the device and sends it, in order, when it's back; merges settings saved from two screens. |
+| `sw.js` | Phone notifications, and a saved copy of the app that is used only when the site can't be reached |
 | `js/01-core.js` … `js/11-boot.js` | The app, split by feature (core, render, views, setup, kids, kitchen, settings, shell, actions, calendar, boot). They share one global scope and load in order. |
 | `vendor/` | The Supabase library, kept in the repo rather than loaded from a CDN |
 | `tests/smoke.mjs` | Smoke test: every view on tablet and phone, the smart Add, and a clean boot. Runs on every push. |
+| `tests/sync.mjs` | The real app, signed in to a stand-in database (`tests/fake-supabase.mjs`): deletions reach other screens, changes without signal, opening offline, Undo, late and long events |
+| `tests/calendar.mjs` | Runs the calendar sync for real: writes only what changed, and one stuck calendar doesn't hold up the rest |
+| `tests/shots.mjs` | Before and after pictures of every screen at four sizes against the live version; fails if a control is cut off or covered |
 | Supabase (Sydney) | Sign-in, database with row level security, live sync, photo storage |
 | `supabase/functions/calendar` | Syncs calendar links (iCal) and the optional two-way bridge every 5 minutes |
 | `apps-script/bridge.gs` | Runs in a parent's Google account; reads and writes their calendars |
