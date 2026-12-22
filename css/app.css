@@ -539,7 +539,7 @@ textarea.input{min-height:96px;resize:vertical}
 .qa:active{transform:scale(.96);background:color-mix(in srgb,var(--ocean-2) 12%,transparent)}
 body.night .qa{color:#9CC3D3;border-color:rgba(156,195,211,.4)}
 .addbar .input{flex:1;min-width:0}
-@media (max-width:760px){.addbar .btn span{display:none}.addbar .btn{width:50px;padding:0;flex:none}}
+@media (max-width:760px){.item{gap:10px}.addbar .btn span{display:none}.addbar .btn{width:50px;padding:0;flex:none}}
 .panel{background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);padding:22px;margin-bottom:18px}
 .panel h2{font-size:22px;margin:0 0 6px;font-weight:700}
 .panel p.help{color:var(--ink-2);margin:0 0 16px;font-size:16.5px}

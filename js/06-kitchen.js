@@ -8,7 +8,7 @@ function haveIt(name) {
 }
 const placeGuess = n => /frozen|ice cream|ice block|peas|chips|nuggets/i.test(n) ? 'freezer' : /milk|cheese|yog|butter|cream|egg|chicken|mince|beef|pork|lamb|fish|salmon|ham|bacon|sausage|tofu|lettuce|spinach|berries|juice|dip/i.test(n) ? 'fridge' : 'pantry';
 const recipeLink = t => 'https://www.recipetineats.com/?s=' + encodeURIComponent(t);
-const lbox = () => Object.assign({staples: '', kids: {}}, kset().lunchbox || {});
+const lbox = () => { const l = kset().lunchbox || {}; return Object.assign({staples: ''}, l, {kids: Object.assign({}, l.kids)}); }; // a copy: callers change it before saving
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const kidDays = id => { const d = (lbox().kids[id] || {}).days; return Array.isArray(d) ? d : [1, 2, 3, 4, 5]; };
 // School plans per kid (Settings → Kids → School days): weekly days, every-2nd-week days, and an optional change from a date.

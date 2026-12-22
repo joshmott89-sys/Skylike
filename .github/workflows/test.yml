@@ -77,7 +77,7 @@ jobs:
       - name: Take the pictures and compare
         env:
           SIZES: ${{ matrix.size }}
-          FULL: ${{ vars.SHOTS_FULL }}
+          FULL: cal-week,lists-todo,settings,home-lists,delete-a-note,no-signal,late-event,repeating-event,late-and-long
         run: |
           git worktree add /tmp/live origin/main
           python3 -m http.server 8080 >/dev/null 2>&1 &

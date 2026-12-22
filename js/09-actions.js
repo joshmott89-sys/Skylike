@@ -1,7 +1,9 @@
 // Skylike: actions. Part 9 of 11; all parts share one global scope and load in order (index.html).
 /* ----- actions ----- */
 async function saveSettings(patch, quiet) {
-  const was = S.household.settings || {}, next = Object.assign({}, was, patch), ops = settingsDiff(was, next);
+  const was = S.household.settings || {}, next = Object.assign({}, was, patch);
+  // kitchen forms hand back the built-in defaults too; those aren't changes, and sending them could undo another screen's
+  const from = patch.kitchen ? Object.assign({}, was, {kitchen: Object.assign({}, kset(), {lunchbox: lbox()})}) : was, ops = settingsDiff(from, Object.assign({}, next, patch.kitchen ? {kitchen: Object.assign({lunchbox: lbox()}, patch.kitchen)} : {}));
   S.household.settings = next; render();
   if (DEMO || !ops.length) { if (!quiet) toast('Saved'); return; }
   try { obAdd({kind: 'settings', ops}, false); } catch { return toast("Couldn't save that. This device is full."); }

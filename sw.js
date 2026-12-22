@@ -24,7 +24,7 @@ const savedPages = new Set(); // pages that opened from the copy: their files co
 const wait = ms => new Promise((_, no) => setTimeout(() => no(new Error('slow')), ms));
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== 'GET' || u.origin !== location.origin || !r.url.startsWith(self.registration.scope) || u.searchParams.has('check') || r.cache === 'no-store') return;
+  if (r.method !== 'GET' || u.origin !== location.origin || !r.url.startsWith(self.registration.scope) || u.searchParams.has('check') || (r.cache === 'no-store' && r.mode !== 'navigate')) return;
   if (r.mode === 'navigate') {
     const path = u.pathname.slice(new URL(self.registration.scope).pathname.length); if (path && path !== 'index.html') return;
     e.respondWith((async () => {

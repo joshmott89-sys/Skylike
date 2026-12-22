@@ -15,7 +15,12 @@ const VIEWS = [
   ['settings', 'view=settings'], ['settings-calendar', 'view=settings&tab=calendar'], ['settings-kitchen', 'view=settings&tab=kitchen'], ['settings-screen', 'view=settings&tab=screen'], ['settings-devices', 'view=settings&tab=admin'],
   ['night-home', 'view=family&night'], ['event-add', 'view=calendar', { calMode: 'week' }, () => eventForm(null)], ['event-open', 'view=calendar', { calMode: 'week' }, () => A['open-event']({ dataset: { id: 'e4' } })],
   ['late-and-long', 'view=calendar', { calMode: 'week' }, () => { const k = dayKey(new Date()), at = (d, t) => zonedISO(addDaysKey(k, d), t), ev = (id, title, a, b, m) => ({ id, household_id: 'demo', title, starts_at: a, ends_at: b, all_day: false, location: null, notes: null, member_id: m, member_ids: [m], repeat: null });
-    S.localEvents.push(ev('x1', 'School camp', at(1, '09:00'), at(3, '14:00'), 'm3'), ev('x2', "Jess's party", at(4, '20:00'), at(5, '01:00'), 'm2')); render(); }],
+    S.localEvents.push(ev('x1', 'School camp', at(1, '09:00'), at(3, '14:00'), 'm3'), ev('x2', "Jess's party", at(4, '20:00'), at(5, '01:00'), 'm2')); render(); if (innerWidth < 760) { const g = [...document.querySelectorAll('main *')].filter(e => /School camp/.test(e.textContent) && !e.children.length)[0]; if (g) scrollTo(0, g.getBoundingClientRect().top + scrollY - 260); } }],
+  ['home-lists', 'view=family', { }, () => document.querySelector('.notes').scrollIntoView({ block: 'center' }), { at: '14:00' }],
+  ['delete-a-note', 'view=notes', {}, () => document.querySelector('.note .x').click(), { toast: 1 }],
+  ['no-signal', 'view=lists', {}, () => { S.realtime = 'lost'; if (typeof OB_KEY === 'string') localStorage.setItem(OB_KEY, JSON.stringify([1, 2].map(id => ({ id, hid: S.hid, table: 'list_items' })))); renderRail(); if (typeof obNotice === 'function') obNotice(); }, { toast: 1 }],
+  ['late-event', 'view=calendar', { calMode: 'week' }, () => { eventForm(null); const f = document.querySelector('form.evform'); f.title.value = "Jess's party"; f.start.value = '20:00'; f.end.value = '01:00'; f.end.dispatchEvent(new Event('change', { bubbles: true })); document.activeElement.blur(); }],
+  ['repeating-event', 'view=calendar', { calMode: 'week' }, () => { const e = S.events.find(x => x.id === 'e4'); e.event_id = 'swim@1'; S.events.push({ ...e, id: 'e4b', event_id: 'swim@2', starts_at: new Date(Date.parse(e.starts_at) + 7 * 864e5).toISOString(), ends_at: new Date(Date.parse(e.ends_at) + 7 * 864e5).toISOString() }); eventForm(e); document.activeElement.blur(); }],
 ];
 const weather = JSON.stringify((() => { const days = [...Array(10)].map((_, i) => `2026-11-${String(23 + i).padStart(2, '0')}`.replace(/2026-11-3([1-9])/, '2026-12-0$1')), hours = days.flatMap(d => [...Array(24)].map((_, h) => `${d}T${String(h).padStart(2, '0')}:00`));
   return { current: { temperature_2m: 24, weather_code: 1, is_day: 1 }, daily: { time: days, temperature_2m_max: days.map((_, i) => 27 + i % 4), temperature_2m_min: days.map((_, i) => 14 + i % 3), weather_code: days.map((_, i) => [1, 0, 3, 61][i % 4]), precipitation_probability_max: days.map(() => 10), precipitation_sum: days.map((_, i) => i % 4 === 3 ? 4 : 0), uv_index_max: days.map(() => 9) },
@@ -32,15 +37,16 @@ const askew = () => {
   return [...new Set(out)];
 };
 const b = await chromium.launch();
-const open = async (port, w, h, [, q, ls, fn]) => {
+const open = async (port, w, h, [, q, ls, fn, o = {}]) => {
   const c = await b.newContext({ viewport: { width: w, height: h }, timezoneId: 'Australia/Perth', reducedMotion: 'reduce', serviceWorkers: 'block' }), p = await c.newPage();
   p.on('pageerror', e => console.log(`ERROR ${port} ${q}: ${e.message}`));
-  await p.clock.install({ time: new Date('2026-11-23T07:20:00+08:00') });
+  await p.clock.install({ time: new Date(`2026-11-23T${o.at || '07:20'}:00+08:00`) });
   await p.addInitScript(v => Object.entries(v || {}).forEach(([k, x]) => localStorage.setItem('skylike:' + k, JSON.stringify(x))), ls);
   await p.route(/open-meteo/, r => r.fulfill({ body: weather, contentType: 'application/json' })); await p.route(/photon|nominatim|osrm/, r => r.fulfill({ body: '{}', contentType: 'application/json' }));
   await p.goto(`http://localhost:${port}/index.html?demo&${q}`); await p.clock.runFor(6000); await p.evaluate(() => document.fonts.ready);
   if (fn) { await p.evaluate(fn); await p.clock.runFor(1000); }
-  await p.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+  await p.evaluate(keep => { if (!keep) document.querySelectorAll('.toast').forEach(t => t.remove()); else document.querySelectorAll('.toast').forEach(t => { if (/Sample data/.test(t.textContent)) t.remove(); });
+    document.querySelectorAll('input[placeholder]').forEach(i => { i.placeholder = i.placeholder.replace(/Dancing for \w+/, 'Dancing for Ruby'); }); }, o.toast);
   return p;
 };
 fs.mkdirSync('shots', { recursive: true });
