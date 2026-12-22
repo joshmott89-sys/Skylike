@@ -1,4 +1,4 @@
-// Skylike: core. Part 1 of 11; all parts share one global scope and load in order (index.html).
+// Skylike: core. Loads after 00-outbox; all parts share one global scope and load in order (index.html).
 "use strict";
 /* ============ config ============ */
 const SUPABASE_URL = 'https://sroxxxuurhdugvfmwwyw.supabase.co';
@@ -100,6 +100,14 @@ function toast(msg, ms = 2600) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; t.setAttribute('role', 'status');
   document.body.appendChild(t); setTimeout(() => t.remove(), ms);
 }
+// Something was removed: say so, with a few seconds to bring it back.
+function toastUndo(msg, undo, ms = 8000) {
+  document.querySelectorAll('.toast.undo').forEach(x => x.remove());
+  const t = document.createElement('div'); t.className = 'toast undo'; t.setAttribute('role', 'status');
+  t.innerHTML = `<span>${esc(msg)}</span><button type="button">Undo</button>`;
+  t.querySelector('button').onclick = () => { t.remove(); undo(); };
+  document.body.appendChild(t); setTimeout(() => t.remove(), ms);
+}
 const isPhone = () => matchMedia('(max-width:760px)').matches;
 
 /* time in the household's zone */
@@ -118,7 +126,7 @@ const weekdayOfKey = k => keyToDate(k).getUTCDay();
 const EMOJI_HEAD = /^((?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})(?:\uFE0F|\u20E3|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic}\uFE0F?)*)\s*(.*)$/u;
 const splitEmoji = line => { const s = String(line || '').trim(), m = s.match(EMOJI_HEAD); return m && m[2] ? [m[1], m[2]] : ['', s]; };
 const daysBetween = (a, b) => Math.round((keyToDate(b) - keyToDate(a)) / 864e5);
-const untilHTML = e => `<span class="til">to ${esc(fmtTime(new Date(e.ends_at)))}</span>`;
+const untilHTML = e => `<span class="til">to ${esc((daysLong(e) > 1 ? fmtDay(dayKey(new Date(e.ends_at)), {weekday: 'short'}) + ' ' : '') + fmtTime(new Date(e.ends_at)))}</span>`;
 // One event row for every "what's on" list (family screen, Focus, Planner). size: '' = roomy (wall), 'md' (Focus), 'sm' (Planner week).
 // Always a button: tapping any row opens that event.
 function agendaRow(e, opt = {}) {
@@ -139,7 +147,9 @@ function relMins(mins) {
 }
 
 /* ============ supabase ============ */
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth: {persistSession: true, storageKey: 'skylike-auth', autoRefreshToken: true}});
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth: {persistSession: true, storageKey: 'skylike-auth', autoRefreshToken: true}, global: {fetch: skyFetch}});
+// Opened without signal after the hour-long sign-in pass ran out: the sign-in itself is still good, it just can't be renewed yet.
+const storedSession = () => { try { const s = JSON.parse(localStorage.getItem('skylike-auth')); return s && s.refresh_token && s.user ? s : null; } catch { return null; } };
 
 /* ============ state ============ */
 const S = {
@@ -158,18 +168,19 @@ const settings = () => Object.assign({
   dayStart: 6, dayEnd: 21, sitter: {contacts: [], wifi: {name: '', password: ''}, bedtimes: [], notes: ''}
 }, (S.household && S.household.settings) || {});
 
-/* offline snapshot so the screen paints instantly */
+/* offline snapshot so the screen paints instantly, and works without signal */
+const SNAP = ['household', 'members', 'lists', 'items', 'notes', 'events', 'calendars', 'countdowns', 'reminders', 'routines', 'chores', 'ticks', 'rewards', 'bringRules', 'balances', 'meals', 'pantry', 'localEvents', 'recipes', 'travel', 'history', 'calStatus'];
 function snapshot() {
   if (!S.hid) return;
-  const snap = {household: S.household, members: S.members, lists: S.lists, items: S.items, notes: S.notes, events: S.events, calendars: S.calendars, countdowns: S.countdowns, reminders: S.reminders, at: Date.now()};
+  const snap = {at: S.lastData || Date.now()}; SNAP.forEach(k => { snap[k] = S[k]; });
   // browsers allow about 5 MB here; if face photos push the copy past ~1.5 MB, keep it without them (they load from the server)
-  if (JSON.stringify(snap).length > 1.5e6) snap.members = S.members.map(m => Object.assign({}, m, {photo: null}));
+  if (JSON.stringify(snap).length > 1.5e6) { snap.members = S.members.map(m => Object.assign({}, m, {photo: null})); if (JSON.stringify(snap).length > 1.5e6) ['recipes', 'travel', 'history'].forEach(k => { delete snap[k]; }); }
   LS.set('snap:' + S.hid, snap);
 }
 let snapT; const saveSnap = () => { clearTimeout(snapT); snapT = setTimeout(snapshot, 800); };
 function restoreSnap() {
   const s = S.hid && LS.get('snap:' + S.hid, null); if (!s) return false;
-  Object.assign(S, {household: s.household, members: s.members || [], lists: s.lists || [], items: s.items || [], notes: s.notes || [], events: s.events || [], calendars: s.calendars || [], countdowns: s.countdowns || [], reminders: s.reminders || [], lastData: s.at});
+  SNAP.forEach(k => { if (s[k] != null) S[k] = s[k]; }); S.lastData = s.at;
   if (S.household) TZ = S.household.timezone || TZ;
   return true;
 }
@@ -249,8 +260,14 @@ setTimeout(pushHeal, 8000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.view === 'settings' && S.settingsTab === 'notify') { S._push = null; render(); } });
 setInterval(() => { // quiet nightly refresh on the family screen
   const p = tzParts(new Date());
-  if (deviceKind() === 'tablet' && p.h === 3 && p.min < 6 && Date.now() - bootAt > 3600e3) freshReload();
+  if (deviceKind() === 'tablet' && p.h === 3 && Date.now() - bootAt > 3600e3) nightReload();
 }, 60e3);
+// Only refresh once the new page can really be fetched, so a wifi drop at 3am can't leave an error page. Tries each minute until 4am.
+async function nightReload() {
+  try { const r = await obTimed(location.pathname + '?check=' + Date.now(), {cache: 'no-store'}, 15000); if (r.ok && /const APP_VERSION = '/.test(await r.text())) freshReload(); } catch {}
+}
+// Keep a copy of the app on this device (sw.js), so it opens without internet.
+if (!DEMO_PAGE) addEventListener('load', () => setTimeout(() => swReg(), 1500));
 
 /* ============ data ============ */
 const TABLES = ['members','lists','list_items','notes','events_cache','calendars','countdowns','reminders','photos','devices','routines','chores','ticks','star_ledger','rewards','bring_rules','meals','pantry','local_events','recipes','email_suggestions','grocery_spend'];
@@ -258,6 +275,7 @@ const KEY_OF = {members:'members', lists:'lists', list_items:'items', notes:'not
 
 async function loadAll() {
   const hid = S.hid;
+  if (obMine().length) await obFlush(); // send what's waiting first, so the server's copy already includes it
   const q = t => sb.from(t).select('*').eq('household_id', hid);
   const since = new Date(Date.now() - 3 * 864e5).toISOString();
   const [hh, ...rest] = await Promise.all([
@@ -265,13 +283,14 @@ async function loadAll() {
     q('members').order('sort'), q('lists').order('sort'), q('list_items').order('sort'), q('notes').order('created_at', {ascending: false}).limit(200),
     q('events_cache').gte('ends_at', since).order('starts_at'), q('calendars'), q('countdowns').order('date'), q('reminders'), q('photos').order('created_at', {ascending: false}).limit(300), q('devices'),
     q('routines').order('sort'), q('chores').order('sort'), q('ticks').gte('day', addDaysKey(dayKey(new Date()), -1)), q('star_ledger').order('created_at', {ascending: false}).limit(200), q('rewards').order('cost'), q('bring_rules'),
-    q('meals').gte('day', addDaysKey(dayKey(new Date()), -14)).order('day'), q('pantry').order('name'), q('local_events').or(`starts_at.gte.${since},repeat.not.is.null`).order('starts_at'), q('recipes').order('title'), q('email_suggestions').eq('status', 'new').order('received_at', {ascending: false}).limit(30), q('grocery_spend').gte('day', addDaysKey(dayKey(new Date()), -120)).order('day', {ascending: false})
+    q('meals').gte('day', addDaysKey(dayKey(new Date()), -14)).order('day'), q('pantry').order('name'), q('local_events').or(`starts_at.gte.${since},ends_at.gte.${since},repeat.not.is.null`).order('starts_at'), q('recipes').order('title'), q('email_suggestions').eq('status', 'new').order('received_at', {ascending: false}).limit(30), q('grocery_spend').gte('day', addDaysKey(dayKey(new Date()), -120)).order('day', {ascending: false})
   ]);
-  if (hh.error) throw hh.error;
+  if (hh.error) { S._loadFailed = true; throw hh.error; }
   if (!hh.data) { S.hid = null; LS.set('hid', null); return false; }
-  S.household = hh.data; TZ = hh.data.timezone || TZ;
-  TABLES.forEach((t, i) => { if (!rest[i].error) S[KEY_OF[t]] = rest[i].data || []; });
-  S.lastData = Date.now(); saveSnap();
+  S.household = withMySettings(hh.data); TZ = hh.data.timezone || TZ;
+  const held = obHeldTables(); // still waiting to send: keep this screen's own copy of those
+  TABLES.forEach((t, i) => { if (!rest[i].error && !held.has(t)) S[KEY_OF[t]] = rest[i].data || []; });
+  S.lastData = Date.now(); S._loadFailed = false; saveSnap();
   refreshCalStatus(); loadHistory(); loadBalances(); loadTravel().then(() => setTimeout(computeTravel, 3000));
   if (!S._deep) { S._deep = 1; const q = new URLSearchParams(location.search), v = q.get('view'); if (v && V[v]) S.view = v; if (q.has('brief')) setTimeout(() => A['brief-open'](), 800);
     if (v || q.has('brief')) { q.delete('view'); q.delete('brief'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '')); } }
@@ -337,7 +356,7 @@ async function loadBalances() {
   clearTimeout(balT);
   balT = setTimeout(async () => {
     const {data} = await sb.from('star_balances').select('member_id,stars').eq('household_id', S.hid);
-    if (data) { S.balances = Object.fromEntries(data.map(r => [r.member_id, r.stars])); if (['kids', 'settings'].includes(S.view)) render(); }
+    if (data && !obHeldTables().has('ticks') && !obHeldTables().has('star_ledger')) { S.balances = Object.fromEntries(data.map(r => [r.member_id, r.stars])); if (['kids', 'settings'].includes(S.view)) render(); }
   }, 250);
 }
 async function loadHistory() {
@@ -364,7 +383,8 @@ function bumpHistory(listId, text) {
   sb.rpc('bump_list_history', {p_list: listId, p_text: text}).then(() => {}, () => {});
 }
 async function refreshCalStatus() {
-  const {data} = await sb.rpc('calendar_status', {p_household: S.hid});
+  const {data, error} = await sb.rpc('calendar_status', {p_household: S.hid});
+  if (error && S.calStatus) return; // no signal: keep what we knew
   S.calStatus = (data && data[0]) || {connected: false}; render();
 }
 
@@ -374,11 +394,14 @@ function subscribe() {
   channel = sb.channel('hh-' + S.hid);
   TABLES.concat(['commands']).forEach(t => {
     channel.on('postgres_changes', {event: '*', schema: 'public', table: t, filter: `household_id=eq.${S.hid}`}, p => applyChange(t, p));
+    // The server can't tell which family a deleted row was in (it only sends the row's id), so the line above never hears
+    // about deletions. Listen for them without the family filter; an id this family doesn't have is ignored.
+    if (t !== 'commands') channel.on('postgres_changes', {event: 'DELETE', schema: 'public', table: t}, p => applyChange(t, p));
   });
-  channel.on('postgres_changes', {event: 'UPDATE', schema: 'public', table: 'households', filter: `id=eq.${S.hid}`}, p => { S.household = p.new; TZ = p.new.timezone || TZ; saveSnap(); render(); });
+  channel.on('postgres_changes', {event: 'UPDATE', schema: 'public', table: 'households', filter: `id=eq.${S.hid}`}, p => { S.household = withMySettings(p.new); TZ = p.new.timezone || TZ; saveSnap(); render(); });
   channel.subscribe(status => {
     S.realtime = status === 'SUBSCRIBED' ? 'live' : (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') ? 'lost' : 'connecting';
-    if (status === 'SUBSCRIBED' && S._wasLost) { S._wasLost = false; loadAll().then(render); }
+    if (status === 'SUBSCRIBED' && S._wasLost) { S._wasLost = false; loadAll().then(render).catch(() => {}); }
     if (S.realtime === 'lost') S._wasLost = true;
     renderRail();
   });
@@ -386,7 +409,7 @@ function subscribe() {
 function applyChange(table, p) {
   if (table === 'commands') { if (p.eventType === 'INSERT') runCommand(p.new); return; }
   const key = KEY_OF[table]; const arr = S[key];
-  if (p.eventType === 'DELETE') S[key] = arr.filter(r => r.id !== p.old.id);
+  if (p.eventType === 'DELETE') { if (!arr.some(r => r.id === p.old.id)) return; S[key] = arr.filter(r => r.id !== p.old.id); }
   else { const i = arr.findIndex(r => r.id === p.new.id); if (i >= 0) arr[i] = p.new; else arr.push(p.new); }
   if (key === 'events') S.events.sort((a, b) => a.starts_at.localeCompare(b.starts_at));
   if (key === 'ticks' || key === 'ledger') loadBalances();
@@ -542,11 +565,26 @@ function visibleEvents() {
   const on = new Set(S.calendars.filter(c => c.enabled).map(c => c.google_id));
   return S.events.filter(e => on.size === 0 || on.has(e.calendar_id)).concat(localEvs()).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 }
+// First and last day a timed event shows on. One that finishes by 6am belongs to the night it started, not the next day.
+const _span = new WeakMap();
+function eventSpan(e) {
+  const c = _span.get(e); if (c && c.s === e.starts_at && c.e === e.ends_at) return c.v;
+  const s = new Date(e.starts_at), en = new Date(e.ends_at), a = dayKey(s); let b = en > s ? dayKey(new Date(en - 1)) : a;
+  if (b > a && dayKey(en) === b && hoursFloat(en) <= 6) b = addDaysKey(b, -1);
+  const v = [a, b]; _span.set(e, {s: e.starts_at, e: e.ends_at, v}); return v;
+}
+const daysLong = e => { if (e.all_day) return 1; const [a, b] = eventSpan(e); return daysBetween(a, b) + 1; };
+// The second and later days of a timed event sit with the all-day ones: "School camp (day 2 of 3)", then "(until 2:00pm)".
+function eventOnDay(e, k) {
+  const [a, b] = eventSpan(e); if (k === a) return e; if (k < a || k > b) return null;
+  const en = new Date(e.ends_at), note = k === b && dayKey(en) === k ? `until ${fmtTime(en)}` : `day ${daysBetween(a, k) + 1} of ${daysBetween(a, b) + 1}`;
+  return Object.assign({}, e, {title: `${e.title || 'Busy'} (${note})`, all_day: true, cont: true, starts_at: k + 'T00:00:00Z', ends_at: addDaysKey(k, 1) + 'T00:00:00Z'});
+}
 function eventsOnKey(k) {
-  return visibleEvents().filter(e => {
-    if (e.all_day) { const s = e.starts_at.slice(0, 10), en = e.ends_at.slice(0, 10); return s <= k && k < en; }
-    return dayKey(new Date(e.starts_at)) === k;
-  });
+  return visibleEvents().map(e => {
+    if (e.all_day) { const s = e.starts_at.slice(0, 10), en = e.ends_at.slice(0, 10); return s <= k && k < en ? e : null; }
+    return eventOnDay(e, k);
+  }).filter(Boolean);
 }
 function reminderToday(r, k) {
   if (weekdayOfKey(k) !== r.weekday) return false;
@@ -776,6 +814,8 @@ async function keepAwake() {
   try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } catch {}
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { keepAwake(); if (S.hid) loadAll().then(render).catch(() => {}); } });
-window.addEventListener('online', () => { S.online = true; renderRail(); if (S.hid) loadAll().then(render); });
+window.addEventListener('online', () => { S.online = true; renderRail(); if (S.hid) loadAll().then(render).catch(() => {}); });
+// A supermarket dead spot often never says it's offline, so also check now and then while something is waiting.
+setInterval(() => { if (DEMO || !S.hid || !S.session) return; if (obMine().length) obFlush().then(r => { if (r.sent && !obMine().length) loadAll().then(render).catch(() => {}); }); else if (S._loadFailed && navigator.onLine) loadAll().then(render).catch(() => {}); }, 20e3);
 window.addEventListener('offline', () => { S.online = false; renderRail(); });
 

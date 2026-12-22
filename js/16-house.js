@@ -28,7 +28,9 @@ const HOUSE_SAMPLE = () => ({
   solar: {now: 3.2, today: 9.4, use: 1.1, brand: 'SAJ'},
 });
 const houseData = () => (S.house = S.house || HOUSE_SAMPLE());
-const houseLive = () => false; // becomes true once Home Assistant or Tesla is connected
+// Becomes true once Home Assistant or Tesla is connected. Until then the page stays hidden: its sample smoke alarm says
+// "All clear", and someone could believe it.
+const houseLive = () => false;
 const devById = id => houseData().devices.find(d => d.id === id);
 const devIcon = d => ({plug: 'bolt', temp: 'sun', smoke: 'bell', leak: 'umbrella', vacuum: 'refresh', car: 'car', pool: 'swim', light: 'idea'})[d.type] || 'bolt';
 const devOn = d => d.type === 'plug' || d.type === 'light' ? d.on : d.type === 'car' ? d.climate || d.charging : d.type === 'vacuum' ? d.state === 'cleaning' : false;
@@ -144,3 +146,5 @@ document.addEventListener('keydown', e => { const g = e.target.closest && e.targ
 
 // phones: start the swipeable model centred on the house
 new MutationObserver(() => { const sc = document.querySelector('.hmscroll'); if (sc && !sc._c && sc.scrollWidth > sc.clientWidth) { sc._c = 1; sc.scrollLeft = (sc.scrollWidth - sc.clientWidth) * .3; } }).observe(document.documentElement, {childList: true, subtree: true});
+
+if (!houseLive()) delete V.house; // an old link to it opens Home instead

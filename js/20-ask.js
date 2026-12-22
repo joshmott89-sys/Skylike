@@ -82,7 +82,7 @@ async function askApply(acts) {
       const allDay = !!(a.all_day || !a.start || a.last_date), last = a.last_date && a.last_date > a.date ? a.last_date : a.date;
       let sa, ea;
       if (allDay) { sa = a.date + 'T00:00:00Z'; ea = addDaysKey(last, 1) + 'T00:00:00Z'; }
-      else { sa = zonedISO(a.date, a.start); ea = a.end ? zonedISO(a.date, a.end) : new Date(Date.parse(sa) + 3600e3).toISOString(); if (Date.parse(ea) <= Date.parse(sa)) ea = new Date(Date.parse(sa) + 3600e3).toISOString(); }
+      else { sa = zonedISO(a.date, a.start); ea = endISO(a.date, a.start, a.end); }
       const row = {id: uid(), household_id: S.hid, title: String(a.title).slice(0, 120), starts_at: sa, ends_at: ea, all_day: allDay, location: a.location || null, notes: a.notes || null, member_id: w ? w.id : null, member_ids: w ? [w.id] : []};
       const {error} = await sb.from('local_events').insert(row); if (error) { fails++; continue; }
       S.localEvents.push(row); undo.events.push(row.id);

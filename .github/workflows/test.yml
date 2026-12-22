@@ -19,6 +19,8 @@ jobs:
         run: for f in js/*.js sw.js; do node --check "$f"; done
       - name: Check for style-name clashes
         run: node tests/css-guard.mjs
+      - name: Merging, waiting and calendar rules
+        run: node --test tests/unit/*.test.mjs
       - name: Install a browser
         run: |
           npm init -y >/dev/null
@@ -29,6 +31,30 @@ jobs:
           python3 -m http.server 8080 >/dev/null 2>&1 &
           sleep 2
           node tests/smoke.mjs
+  sync: # live updates, no signal, opening offline: the real app against a stand-in database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install a browser
+        run: |
+          npm init -y >/dev/null
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps --only-shell chromium
+      - run: node tests/sync.mjs
+  functions: # the calendar sync, run for real against the stand-in database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@v2
+      - run: node tests/calendar.mjs
   screens: # every main screen, live version beside this one, at the sizes the families use
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04

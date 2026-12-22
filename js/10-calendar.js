@@ -9,15 +9,27 @@ function zonedISO(k, hhmm) { // a wall-clock time in the household's zone → ex
   for (let i = 0; i < 3; i++) { const p = tzParts(new Date(t)); t += want - Date.UTC(p.y, p.m - 1, p.d, p.h, p.min); }
   return new Date(t).toISOString();
 }
+// When an event ends: an end time earlier than the start means after midnight. The same time twice means an hour.
+function endISO(day, start, end) {
+  const st = zonedISO(day, start); let en = end && end !== start ? zonedISO(day, end) : new Date(Date.parse(st) + 3600e3).toISOString();
+  return Date.parse(en) < Date.parse(st) ? zonedISO(addDaysKey(day, 1), end) : en;
+}
+// "Ends the next day" under the times, so a mistyped end is easy to spot
+function endHint(f) {
+  const h = f && f.querySelector('.evnext'); if (!h) return; const lst = f.querySelector('.evlast'), over = !f.allday.checked && f.start.value && f.end.value && f.end.value < f.start.value && !(lst && !lst.hidden && f.lastday.value > f.day.value);
+  h.hidden = !over; h.textContent = over ? `Ends ${fmtHM(f.end.value)} the next day` : '';
+}
 const hhmmOf = d => { const p = tzParts(d); return String(p.h).padStart(2, '0') + ':' + String(p.min).padStart(2, '0'); };
 async function reloadEvents() { const since = new Date(Date.now() - 3 * 864e5).toISOString(); const {data} = await sb.from('events_cache').select('*').eq('household_id', S.hid).gte('ends_at', since).order('starts_at'); if (data) { S.events = data; render(); } }
+// a Google event that comes round again: the sync gives every date of a series the same id with its own time on the end
+const seriesId = id => String(id).replace(/@\d+$/, ''), googleRepeats = e => /@\d+$/.test(e.event_id) && S.events.filter(x => seriesId(x.event_id) === seriesId(e.event_id)).length > 1;
 function eventForm(e, k) {
   const cals = twoWayCals(), me = meMember();
   const pre0 = S._evDraft || {};
   const day = e ? (e.all_day ? e.starts_at.slice(0, 10) : dayKey(new Date(e.starts_at))) : (pre0.day || k || S.dayKey || dayKey(new Date()));
   const nowH = tzParts(new Date()).h, st = e && !e.all_day ? hhmmOf(new Date(e.starts_at)) : (pre0.start || String(Math.min(22, nowH + 1)).padStart(2, '0') + ':00');
   const en = e && !e.all_day ? hhmmOf(new Date(e.ends_at)) : (pre0.end || String(Math.min(23, +st.slice(0, 2) + 1)).padStart(2, '0') + ':' + st.slice(3, 5));
-  const mine = cals.find(c => me && c.member_id === me.id) || cals[0], isLocal = e ? !!e.local : !mine, pre = S._evDraft || {}; S._evDraft = null;
+  const long = !!e && daysLong(e) > 1, mine = cals.find(c => me && c.member_id === me.id) || cals[0], isLocal = e ? !!e.local : !mine, pre = S._evDraft || {}; S._evDraft = null;
   const picked = e ? eventMembers(e).map(m => m.id) : [].concat(pre.who || []).filter(Boolean);
   const whoSel = `<div class="evwho" ${isLocal ? '' : 'hidden'}><div class="lbl">Who's it for <span class="hint">tap one or more · none = everyone</span></div><input type="hidden" name="who" value="${picked.join(',')}">
       <div class="chips2 forpick">${S.members.map(m => `<button type="button" class="chip2 ${picked.includes(m.id) ? 'on' : ''}" data-act="who-tog" data-m="${m.id}" aria-pressed="${picked.includes(m.id)}">${avatar(m)}${esc(m.name)}</button>`).join('')}</div>
@@ -29,13 +41,13 @@ function eventForm(e, k) {
       ${e ? `<p class="help">${e.local ? 'Only in Skylike (not in Google Calendar)' : 'In ' + esc((calOf(e) || {}).name || 'Google Calendar')}</p>` : `<label class="lbl">Calendar <select class="input" name="calendar" data-change="ev-cal">${cals.map(c => `<option value="${c.id}" ${mine && c.id === mine.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="skylike" ${!mine ? 'selected' : ''}>Skylike only (just this family)</option></select></label>${!cals.length ? `<p class="help">Want events in Google Calendar too? <button type="button" class="linkbtn" data-act="ev-setup">Connect two-way editing</button></p>` : ''}`}
       ${whoSel}
       <div class="row evrow"><label class="lbl">Day <input class="input" type="date" name="day" value="${day}" required data-change="rep-refresh"></label><label class="lbl evad"><input type="checkbox" name="allday" ${(e ? e.all_day : pre0.all_day) ? 'checked' : ''} data-change="ev-allday"> All day</label></div>
-      <div class="row evrow evlast" ${(e ? e.all_day : pre0.all_day) ? '' : 'hidden'}><label class="lbl">Last day <span class="hint">for holidays or trips over several days</span><input class="input" type="date" name="lastday" value="${e && e.all_day ? addDaysKey(e.ends_at.slice(0, 10), -1) : (pre0.lastday || day)}"></label></div>
-      <div class="row evrow evtimes" ${(e ? e.all_day : pre0.all_day) ? 'hidden' : ''}><label class="lbl">Starts <input class="input" type="time" name="start" value="${st}" data-change="ev-start" data-prev="${st}"></label><label class="lbl">Ends <input class="input" type="time" name="end" value="${en}"></label></div>
+      <div class="row evrow evlast" ${long ? 'data-long="1"' : ''} ${(e ? e.all_day || long : pre0.all_day) ? '' : 'hidden'}><label class="lbl">Last day <span class="hint">for holidays or trips over several days</span><input class="input" type="date" name="lastday" value="${e && e.all_day ? addDaysKey(e.ends_at.slice(0, 10), -1) : long ? dayKey(new Date(e.ends_at)) : (pre0.lastday || day)}"></label></div>
+      <div class="row evrow evtimes" ${(e ? e.all_day : pre0.all_day) ? 'hidden' : ''}><label class="lbl">Starts <input class="input" type="time" name="start" value="${st}" data-change="ev-start" data-prev="${st}"></label><label class="lbl">Ends <input class="input" type="time" name="end" value="${en}" data-change="ev-end"></label></div><p class="help evnext" aria-live="polite" ${en < st && !long && !(e ? e.all_day : pre0.all_day) ? '' : 'hidden'}>Ends ${esc(fmtHM(en))} the next day</p>
       ${e ? '' : `<div class="evtake" ${pre0.all_day ? 'hidden' : ''}><div class="lbl">Who's driving <span class="hint">optional · they get the leave reminder</span></div><input type="hidden" name="taker" value="">
         <div class="chips2">${S.members.filter(m => m.kind !== 'kid').map(m => `<button type="button" class="chip2" data-act="take-tog" data-m="${m.id}" aria-pressed="false">${avatar(m)}${esc(m.name)}</button>`).join('')}</div></div>`}
       ${repeatBlock(e, day, pre0)}
       <div class="lbl">Where <span class="hint">optional, used for leave reminders</span></div>${locField(e ? e.location : pre0.location)}
-      ${e && /@\\d+$/.test(e.event_id) && S.events.filter(x => x.event_id.replace(/@\\d+$/, '') === e.event_id.replace(/@\\d+$/, '')).length > 1 ? '<p class="help">This repeats: changes here only affect this one.</p>' : ''}
+      ${e && !e.local && googleRepeats(e) ? '<p class="help evonly">This repeats. Changes here only affect this one date.</p>' : ''}
       <div class="row" style="margin-top:6px"><button class="btn">${e ? 'Save' : 'Add to calendar'}</button>${e ? `<button type="button" class="btn ghost danger" data-act="ev-del" data-id="${e.id}">Delete</button>` : ''}</div>
     </form>`, {focus: !e});
 }
@@ -270,7 +282,7 @@ const F = {
     const picks = [...f.querySelectorAll('input[name="pick"]:checked')].map(x => +x.value), L = S._evReview || [], cal = f.calendar.value;
     const chosen = picks.map(i => L[i]).filter(Boolean); if (!chosen.length) return toast('Tick at least one event.');
     S._evReview = null; S._evFallback = ''; closeSheet();
-    const times = d => { if (d.all_day || d.lastday) { const e2 = addDaysKey(d.lastday || d.day, 1); return {start: d.day, end: e2, sa: d.day + 'T00:00:00Z', ea: e2 + 'T00:00:00Z'}; } const st = zonedISO(d.day, d.start); let en = d.end ? zonedISO(d.day, d.end) : new Date(new Date(st).getTime() + 3600e3).toISOString(); if (new Date(en) <= new Date(st)) en = new Date(new Date(st).getTime() + 3600e3).toISOString(); return {start: st, end: en, sa: st, ea: en}; };
+    const times = d => { if (d.all_day || d.lastday) { const e2 = addDaysKey(d.lastday || d.day, 1); return {start: d.day, end: e2, sa: d.day + 'T00:00:00Z', ea: e2 + 'T00:00:00Z'}; } const st = zonedISO(d.day, d.start), en = endISO(d.day, d.start, d.end); return {start: st, end: en, sa: st, ea: en}; };
     if (cal === 'skylike') {
       const rows = chosen.map(d => { const t = times(d); return {id: uid(), household_id: S.hid, title: d.title, starts_at: t.sa, ends_at: t.ea, all_day: d.all_day || !!d.lastday, location: d.location || null, notes: d.notes || null, member_id: d.who || null, member_ids: d.who ? [d.who] : []}; });
       S.localEvents.push(...rows); render(); if (DEMO) return toast('Sample data: nothing here is saved');
@@ -312,7 +324,7 @@ const F = {
     const id = f.dataset.id, title = f.title.value.trim(), day = f.day.value, allDay = f.allday.checked; if (!title || !day) return;
     let start, end;
     if (allDay) { start = day; const last = f.lastday && f.lastday.value > day ? f.lastday.value : day; end = addDaysKey(last, 1); }
-    else { start = zonedISO(day, f.start.value || '09:00'); end = zonedISO(day, f.end.value || f.start.value || '10:00'); if (new Date(end) <= new Date(start)) end = new Date(new Date(start).getTime() + 3600e3).toISOString(); }
+    else { const s0 = f.start.value || '09:00', lst = f.querySelector('.evlast'), last = lst && !lst.hidden && f.lastday.value > day ? f.lastday.value : null; start = zonedISO(day, s0); end = last ? zonedISO(last, f.end.value || s0) : endISO(day, s0, f.end.value); }
     const taker = f.taker && f.taker.value && !allDay ? f.taker.value : null, location = f.location.value.trim(), whoIds = f.who && f.who.value ? f.who.value.split(',').filter(Boolean) : [], who = whoIds[0] || null, notes = f.notes ? f.notes.value.trim() || null : null;
     if (location && f.location_lat && f.location_lat.value) rememberGeo(location, f.location_lat.value, f.location_lon.value);
     const sa = allDay ? start + 'T00:00:00Z' : start, ea = allDay ? end + 'T00:00:00Z' : end;
@@ -557,15 +569,16 @@ document.addEventListener('change', async e => {
   if (el.dataset.change === 'ev-photo' && el.files && el.files.length) { const files = [...el.files].slice(0, 4); el.value = ''; try { const imgs = await Promise.all(files.map(f => photoToBase64(f, 1600))); readEvents({images: imgs}); } catch (err) { toast(err.message || "Couldn't open that photo. Try again.", 5000); } return; }
   if (el.dataset.change === 'ev-smart') { const raw = el.value; smartFill(el.form); if (raw.trim().split(/\s+/).length >= 5 && el.form.dataset.tidied !== raw) { el.form.dataset.tidied = raw; aiTidyEvent(el.form, raw); } return; }
   if (el.dataset.change === 'rep-toggle') { const box = el.form.querySelector('.repbox'); box.hidden = !el.checked; repRefresh(el.form); return; }
-  if (el.dataset.change === 'rep-refresh') { repRefresh(el.form); return; }
+  if (el.dataset.change === 'rep-refresh') { const f = el.form, lst = f.querySelector('.evlast'); if (el.name === 'day' && lst && lst.dataset.long && el.value) { const was = el.dataset.was || el.defaultValue; f.lastday.value = addDaysKey(f.lastday.value, daysBetween(was, el.value)); el.dataset.was = el.value; } repRefresh(f); return; }
   if (el.dataset.change === 'ev-start') { const f = el.closest('form'), en = f.end, toM = v => { const [h, m] = String(v || '').split(':').map(Number); return h * 60 + m; }, fromM = n => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
-    if (el.value) { let dur = toM(en.value) - toM(el.dataset.prev); if (!(dur > 0)) dur = 60; en.value = fromM(Math.min(23 * 60 + 59, toM(el.value) + dur)); el.dataset.prev = el.value; } return; }
+    if (el.value) { let dur = toM(en.value) - toM(el.dataset.prev); if (dur < 0) dur += 1440; if (!(dur > 0)) dur = 60; en.value = fromM((toM(el.value) + dur) % 1440); el.dataset.prev = el.value; endHint(f); } return; }
+  if (el.dataset.change === 'ev-end') { endHint(el.form); return; }
   if (el.dataset.change === 'ev-cal') { const w = el.closest('form').querySelector('.evwho'); if (w) w.hidden = el.value !== 'skylike'; return; }
   if (el.dataset.change === 'lock-here') { LS.set('lockHere', el.checked); toast(el.checked ? 'This screen will ask for the PIN' : 'This screen won\'t ask for the PIN'); return; }
   if (el.dataset.change === 'scan-count') { scanCount(); return; }
   if (el.dataset.change === 'routine-when') { const fm = el.closest('form'), tick = el.value === 'days'; fm.querySelector('.rdays').hidden = !tick; fm.querySelector('.rwhenhelp').hidden = tick; return; }
   if (el.dataset.change === 'chore-guess') { const f = el.closest('form'); if (f.dataset.picked) return; const g = guessEmoji(el.value); f.emoji.value = g; f.querySelectorAll('.kpb').forEach(x => { const y = !!g && x.dataset.e === g; x.classList.toggle('on', y); x.setAttribute('aria-pressed', y); }); }
-  if (el.dataset.change === 'ev-allday') { const fm = el.closest('form'), t = fm.querySelector('.evtimes'), tk = fm.querySelector('.evtake'), lst = fm.querySelector('.evlast'); if (lst) { lst.hidden = !el.checked; if (fm.lastday.value < fm.day.value) fm.lastday.value = fm.day.value; } if (t) t.hidden = el.checked; if (tk) tk.hidden = el.checked; }
+  if (el.dataset.change === 'ev-allday') { const fm = el.closest('form'), t = fm.querySelector('.evtimes'), tk = fm.querySelector('.evtake'), lst = fm.querySelector('.evlast'); if (lst) { lst.hidden = !el.checked && !lst.dataset.long; if (fm.lastday.value < fm.day.value) fm.lastday.value = fm.day.value; } if (t) t.hidden = el.checked; if (tk) tk.hidden = el.checked; endHint(fm); }
   if (el.dataset.act === 'album-pick') {
     if (el.value === '__new') { const n = (prompt('Name the new album (e.g. Holidays, Christmas)') || '').trim().slice(0, 40); if (n) S.uploadAlbum = n; }
     else S.uploadAlbum = el.value;

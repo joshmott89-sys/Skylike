@@ -6,7 +6,7 @@ async function start() {
     if (data && data[0]) { S.hid = data[0].household_id; LS.set('hid', S.hid); }
   }
   if (!S.hid) { S.household = null; return render(); }
-  restoreSnap(); render();
+  restoreSnap(); if (S.household) S.household = withMySettings(S.household); render();
   try { const ok = await loadAll(); if (!ok) { S.household = null; return start(); } } catch (err) { console.error(err); }
   if (deviceKind() === 'phone' && !S._phoneHomeSet) { S._phoneHomeSet = true; const me = S.members.find(m => S.session && m.user_id === S.session.user.id); if (me && me.home_view !== 'family') { S.activeMember = me.id; S.view = me.home_view; } }
   subscribe(); heartbeat(); loadWeather(); keepAwake(); render(); idleTick();
@@ -91,8 +91,9 @@ function startDemo() {
 
 if (DEMO) { startDemo(); }
 else sb.auth.onAuthStateChange((ev, session) => {
+  if (!session && ev !== 'SIGNED_OUT') session = storedSession(); // no signal to renew the sign-in: carry on with what's on this device
   const had = !!S.session; S.session = session;
   if (session && !had) start();
   if (!session) { S.household = null; render(); }
 });
-if (!DEMO) sb.auth.getSession().then(({data}) => { S.session = data.session; if (S.session) start(); else render(); });
+if (!DEMO) sb.auth.getSession().then(({data}) => { S.session = data.session || storedSession(); if (S.session) start(); else render(); });
