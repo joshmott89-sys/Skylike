@@ -279,6 +279,11 @@ if (!DEMO_PAGE) addEventListener('load', () => setTimeout(() => swReg(), 1500));
 const TABLES = ['members','lists','list_items','notes','events_cache','calendars','countdowns','reminders','photos','devices','routines','chores','ticks','star_ledger','rewards','bring_rules','meals','pantry','local_events','recipes','email_suggestions','grocery_spend'];
 const KEY_OF = {members:'members', lists:'lists', list_items:'items', notes:'notes', events_cache:'events', calendars:'calendars', countdowns:'countdowns', reminders:'reminders', photos:'photos', devices:'devices', routines:'routines', chores:'chores', ticks:'ticks', star_ledger:'ledger', rewards:'rewards', bring_rules:'bringRules', meals:'meals', pantry:'pantry', recipes:'recipes', email_suggestions:'mail', grocery_spend:'spend', local_events:'localEvents'};
 
+// a link or notification that opens a certain page, also when it's opened from this device's own copy
+function deepLink() {
+  if (!S._deep) { S._deep = 1; const q = new URLSearchParams(location.search), v = q.get('view'); if (v && V[v]) S.view = v; if (q.has('brief')) setTimeout(() => A['brief-open'](), 800);
+    if (v || q.has('brief')) { q.delete('view'); q.delete('brief'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '')); } }
+}
 async function loadAll() {
   const hid = S.hid;
   if (obMine().length) await obFlush(); // send what's waiting first, so the server's copy already includes it
@@ -300,8 +305,7 @@ async function loadAll() {
   if (newer.length) { clearTimeout(S._again); S._again = setTimeout(() => loadAll().then(render).catch(() => {}), 2500); }
   S.lastData = Date.now(); S._loadFailed = false; saveSnap();
   refreshCalStatus(); loadHistory(); loadBalances(); loadTravel().then(() => setTimeout(computeTravel, 3000));
-  if (!S._deep) { S._deep = 1; const q = new URLSearchParams(location.search), v = q.get('view'); if (v && V[v]) S.view = v; if (q.has('brief')) setTimeout(() => A['brief-open'](), 800);
-    if (v || q.has('brief')) { q.delete('view'); q.delete('brief'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '')); } }
+  deepLink();
   sb.from('memberships').select('user_id,created_at,role').eq('household_id', hid).then(({data}) => { if (data) { S.joins = data; render(); } });
   sb.rpc('ai_keys', {p_household: S.hid}).then(({data, error}) => { if (error) return sb.rpc('ai_status', {p_household: S.hid}).then(({data}) => { S.aiOn = !!data; }); S.aiGemini = !!data?.gemini; S.aiBackup = !!data?.openrouter; S.aiOn = S.aiGemini || S.aiBackup; });
   return true;

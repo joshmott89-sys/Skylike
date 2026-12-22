@@ -6,7 +6,7 @@ async function start() {
     if (data && data[0]) { S.hid = data[0].household_id; LS.set('hid', S.hid); }
   }
   if (!S.hid) { S.household = null; return render(); }
-  restoreSnap(); if (S.household) S.household = withMySettings(S.household); render();
+  restoreSnap(); if (S.household) { S.household = withMySettings(S.household); deepLink(); } render();
   try { const ok = await loadAll(); if (!ok) { S.household = null; return start(); } } catch (err) { console.error(err); }
   if (!S.household) render();
   if (deviceKind() === 'phone' && !S._phoneHomeSet) { S._phoneHomeSet = true; const me = S.members.find(m => S.session && m.user_id === S.session.user.id); if (me && me.home_view !== 'family') { S.activeMember = me.id; S.view = me.home_view; } }
