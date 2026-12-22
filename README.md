@@ -24,7 +24,7 @@ A calm family screen for a wall tablet, with a phone companion. Today drawn as a
 | `supabase/functions/calendar` | Syncs calendar links (iCal) and the optional two-way bridge every 5 minutes. A time with no time zone is read in the calendar's own zone, or else the household's |
 | `supabase/functions/ai` | The AI helper: reads words, photos and PDFs into events, plans meals, and answers Ask Skylike |
 | `apps-script/bridge.gs` | Runs in a parent's Google account; reads and writes their calendars |
-| `.github/workflows` | Tests on every push; daily keep-alive ping; optional weekly encrypted backup |
+| `.github/workflows` | Tests on every push; daily keep-alive ping |
 
 **Releasing a change:** bump `APP_VERSION` in `index.html`. Tablets pick it up within 10 minutes, and every part is loaded with that version, so a phone never mixes new and old files.
 
@@ -55,10 +55,6 @@ The screen dims to dusk colours at night and fades to a dim clock after two minu
 ## Remote help
 
 Settings → Devices lists every signed-in screen with when it was last seen. **Refresh** reloads one screen, or all of them, without a visit. The app also reloads itself quietly at 3am and after repeated errors.
-
-## Backups (optional)
-
-Set repository variable `BACKUPS_ENABLED=true` and secrets `SUPABASE_DB_URL` (Supabase → Connect → session pooler string) and `BACKUP_PASSPHRASE`. A weekly encrypted dump is kept as a workflow artifact for 60 days.
 
 ## Data sources
 
