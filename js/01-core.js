@@ -277,7 +277,7 @@ const KEY_OF = {members:'members', lists:'lists', list_items:'items', notes:'not
 async function loadAll() {
   const hid = S.hid;
   if (obMine().length) await obFlush(); // send what's waiting first, so the server's copy already includes it
-  const q = t => sb.from(t).select('*').eq('household_id', hid);
+  const q = t => sb.from(t).select('*').eq('household_id', hid), from = Date.now();
   const since = new Date(Date.now() - 3 * 864e5).toISOString();
   const [hh, ...rest] = await Promise.all([
     sb.from('households').select('*').eq('id', hid).maybeSingle(),
@@ -290,7 +290,9 @@ async function loadAll() {
   if (!hh.data) { S.hid = null; LS.set('hid', null); return false; }
   S.household = withMySettings(hh.data); TZ = hh.data.timezone || TZ;
   const held = obHeldTables(); // still waiting to send: keep this screen's own copy of those
-  TABLES.forEach((t, i) => { if (!rest[i].error && !held.has(t)) S[KEY_OF[t]] = rest[i].data || []; });
+  const newer = TABLES.filter(t => obTouched[t] >= from); // changed here while this was loading: these rows are already old
+  TABLES.forEach((t, i) => { if (!rest[i].error && !held.has(t) && !newer.includes(t)) S[KEY_OF[t]] = rest[i].data || []; });
+  if (newer.length) { clearTimeout(S._again); S._again = setTimeout(() => loadAll().then(render).catch(() => {}), 2500); }
   S.lastData = Date.now(); S._loadFailed = false; saveSnap();
   refreshCalStatus(); loadHistory(); loadBalances(); loadTravel().then(() => setTimeout(computeTravel, 3000));
   if (!S._deep) { S._deep = 1; const q = new URLSearchParams(location.search), v = q.get('view'); if (v && V[v]) S.view = v; if (q.has('brief')) setTimeout(() => A['brief-open'](), 800);

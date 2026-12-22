@@ -97,4 +97,4 @@ else sb.auth.onAuthStateChange((ev, session) => {
   if (session && !had) start();
   if (!session) { S.household = null; render(); }
 });
-if (!DEMO) sb.auth.getSession().then(({data}) => { S.session = data.session || storedSession(); if (S.session) start(); else render(); });
+if (!DEMO) sb.auth.getSession().then(({data}) => { const had = !!S.session; S.session = data.session || storedSession(); if (!S.session) render(); else if (!had) start(); }); // whichever answers first starts the app, once

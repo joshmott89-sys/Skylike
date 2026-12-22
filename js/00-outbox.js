@@ -35,9 +35,11 @@ function obOp(url, init) {
   return {method, path, table, prefer, body};
 }
 const obDone = () => new Response(null, {status: 204});
+const obTouched = {}; // when this screen last changed each table, so a refresh already on its way can't put the old rows back
 async function skyFetch(input, init) {
   const url = typeof input === 'string' ? input : input.url, op = S.hid ? obOp(url, init) : null;
   if (!op) return /\/rest\/v1\/households\b/.test(url) ? obTimed(url, init) : fetch(input, init);
+  obTouched[op.table] = Date.now();
   if (obMine().length) { obAdd(op); obFlush(); return obDone(); } // earlier changes are waiting: keep them in order
   let res;
   try { res = await obTimed(url, Object.assign({}, init, {body: op.body})); } catch (e) { obAdd(op); return obDone(); }
