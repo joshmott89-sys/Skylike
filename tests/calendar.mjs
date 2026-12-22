@@ -3,7 +3,9 @@ import http from 'http'; import { spawn } from 'child_process';
 import { fakeSupabase, HID, OTHER } from './fake-supabase.mjs';
 const fails = [], check = (ok, what, extra = '') => { if (!ok) fails.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok ? '' : ' ' + extra}`); }, wait = ms => new Promise(r => setTimeout(r, ms));
 const stamp = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10).replace(/-/g, '');
-const ics = evs => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//', ...evs.flatMap(([id, title, d, extra = []]) => ['BEGIN:VEVENT', `UID:${id}`, `DTSTART:${stamp(d)}T010000Z`, `DTEND:${stamp(d)}T020000Z`, `SUMMARY:${title}`, ...extra, 'END:VEVENT']), 'END:VCALENDAR', ''].join('\r\n');
+// a yearly all-day event that began long ago: read with its first date, so it must not be written and deleted on every sync
+const BDAY = ['BEGIN:VEVENT', 'UID:bday', 'DTSTART;VALUE=DATE:20190601', 'DTEND;VALUE=DATE:20190602', 'RRULE:FREQ=YEARLY', 'SUMMARY:Birthday', 'END:VEVENT'];
+const ics = evs => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//', ...BDAY, ...evs.flatMap(([id, title, d, extra = []]) => ['BEGIN:VEVENT', `UID:${id}`, `DTSTART:${stamp(d)}T010000Z`, `DTEND:${stamp(d)}T020000Z`, `SUMMARY:${title}`, ...extra, 'END:VEVENT']), 'END:VCALENDAR', ''].join('\r\n');
 let A = [['a', 'Swim', 2], ['b', 'Dentist', 3], ['w', 'Class', 1, ['RRULE:FREQ=WEEKLY;COUNT=4']]], hang = false;
 const feed = http.createServer((q, r) => { if (q.url === '/slow' && hang) return; r.end(ics(q.url === '/slow' ? [['s', 'Slow one', 4]] : A)); }); await new Promise(r => feed.listen(9101, r));
 const db = fakeSupabase({ app_private: [{ id: 1, cron_secret: 'k' }], household_private: [], events_cache: [], calendars: [{ id: 'c1', household_id: HID, google_id: 'ics:f1', enabled: true }, { id: 'c2', household_id: OTHER, google_id: 'ics:f2', enabled: true }], calendar_feeds_private: [{ id: 'f1', household_id: HID, url: 'http://localhost:9101/fast' }, { id: 'f2', household_id: OTHER, url: 'http://localhost:9101/slow' }] });
