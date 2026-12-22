@@ -1,0 +1,27 @@
+name: Backup rehearsal (made-up data, no secrets)
+on:
+  push:
+    branches: [claude/backup-rehearsal]
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    services:
+      db: {image: 'postgres:17', env: {POSTGRES_PASSWORD: madeup}, ports: ['5432:5432'], options: '--health-cmd pg_isready --health-interval 2s --health-timeout 2s --health-retries 20'}
+    steps:
+      - name: Install Postgres client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Made-up table
+        run: psql "postgresql://postgres:madeup@localhost:5432/postgres" -c "create table public.sample(id int primary key, t text); insert into sample values (1,'made up')"
+      - name: Dump and encrypt (same commands as the backup job)
+        env:
+          DB_URL: postgresql://postgres:madeup@localhost:5432/postgres
+          PASS: made-up-passphrase
+        run: |
+          pg_dump --version
+          pg_dump "$DB_URL" --schema=public --data-only --no-owner -f skylike.sql
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" -c skylike.sql
+          rm skylike.sql
+      - name: Read it back
+        run: |
+          gpg --batch --pinentry-mode loopback --passphrase made-up-passphrase -d skylike.sql.gpg > back.sql; grep -c "made up" back.sql; echo "table definitions in the file: $(grep -c 'CREATE TABLE' back.sql || true)"
+          gpg --batch --pinentry-mode loopback --passphrase wrong -d skylike.sql.gpg > /dev/null && echo "OPENED WITH WRONG" || echo "wrong passphrase refused"
