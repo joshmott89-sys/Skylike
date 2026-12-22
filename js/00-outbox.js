@@ -43,7 +43,7 @@ async function skyFetch(input, init) {
   if (obMine().length) { obAdd(op); obFlush(); return obDone(); } // earlier changes are waiting: keep them in order
   let res;
   try { res = await obTimed(url, Object.assign({}, init, {body: op.body})); } catch (e) { obAdd(op); return obDone(); }
-  if (obNoSignal(res)) { obAdd(op); return obDone(); }
+  if (obNoSignal(res) || res.status === 401) { obAdd(op); return obDone(); } // 401: the sign-in is still being renewed
   if (res.ok && typeof saveSnap === 'function') saveSnap();
   return res;
 }

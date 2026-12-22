@@ -150,6 +150,11 @@ function relMins(mins) {
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth: {persistSession: true, storageKey: 'skylike-auth', autoRefreshToken: true}, global: {fetch: skyFetch}});
 // Opened without signal after the hour-long sign-in pass ran out: the sign-in itself is still good, it just can't be renewed yet.
 const storedSession = () => { try { const s = JSON.parse(localStorage.getItem('skylike-auth')); return s && s.refresh_token && s.user ? s : null; } catch { return null; } };
+// With no signal and the hour-long pass run out, asking for the sign-in can take 30 seconds or come back empty. Carry on
+// with what's on this device: the screen opens at once, and a change is kept rather than sent as nobody.
+{ const ask = sb.auth.getSession.bind(sb.auth), kept = r => { const s = storedSession(); return s ? {data: {session: s}, error: null} : r; };
+  sb.auth.getSession = () => { const s = storedSession(); if (!s || s.expires_at * 1000 > Date.now() + 95e3) return ask();
+    return Promise.race([ask().then(r => r.data && r.data.session ? r : kept(r), () => kept({data: {session: null}, error: null})), new Promise(r => setTimeout(() => r(kept({data: {session: null}, error: null})), 2500))]); }; }
 
 /* ============ state ============ */
 const S = {

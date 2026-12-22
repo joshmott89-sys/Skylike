@@ -97,4 +97,6 @@ else sb.auth.onAuthStateChange((ev, session) => {
   if (session && !had) start();
   if (!session) { S.household = null; render(); }
 });
+// The pass needs renewing, which takes a moment, or fails without signal: open with what's on this device meanwhile.
+if (!DEMO && !S.session && S.hid) { const s = storedSession(); if (s && s.expires_at * 1000 < Date.now() + 95e3) { S.session = s; start(); } }
 if (!DEMO) sb.auth.getSession().then(({data}) => { const had = !!S.session; S.session = data.session || storedSession(); if (!S.session) render(); else if (!had) start(); }); // whichever answers first starts the app, once
