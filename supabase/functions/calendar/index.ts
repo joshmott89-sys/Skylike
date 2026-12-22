@@ -3,6 +3,7 @@
 // - Signed-in member (Authorization: Bearer <jwt>): { household_id, action: 'sync' | 'calendars' | 'test' }
 import { createClient } from "npm:@supabase/supabase-js@2";
 import ICAL from "npm:ical.js@2.2.1";
+import { calendarChanges } from "./changes.js";
 
 const admin = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -20,12 +21,16 @@ const json = (body: unknown, status = 200) =>
 
 type Bridge = { household_id: string; bridge_url: string; bridge_key: string };
 
-async function callBridge(b: Bridge, params: Record<string, string>) {
+// Nothing here waits forever: a calendar that doesn't answer is skipped this time and its old events are kept.
+const FEED_MS = 15000, READ_MS = 30000, WRITE_MS = 60000;
+const slow = (e: unknown, what: string) => (e as Error)?.name === "TimeoutError" ? new Error(what + " took too long to answer") : e;
+async function callBridge(b: Bridge, params: Record<string, string>, ms = READ_MS) {
   const u = new URL(b.bridge_url);
   u.searchParams.set("key", b.bridge_key);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
-  const res = await fetch(u.toString(), { redirect: "follow" });
-  const text = await res.text();
+  let text: string;
+  try { const res = await fetch(u.toString(), { redirect: "follow", signal: AbortSignal.timeout(ms) }); text = await res.text(); }
+  catch (e) { throw slow(e, "Google Calendar"); }
   let data: any;
   try { data = JSON.parse(text); } catch { throw new Error("Bridge did not return JSON. Check it is deployed with access set to Anyone."); }
   if (!data.ok) throw new Error(data.error || "Bridge error");
@@ -178,20 +183,22 @@ async function syncHousehold(hid: string) {
   if (feeds && feeds.length) {
     const { data: cals } = await admin.from("calendars").select("google_id, enabled").eq("household_id", hid).like("google_id", "ics:%");
     const on = new Set((cals || []).filter((c: any) => c.enabled).map((c: any) => c.google_id));
-    for (const f of feeds) {
+    const got = await Promise.all(feeds.map(async (f: any) => { // side by side, so one slow link doesn't hold up the rest
       const cid = "ics:" + f.id; handled.add(cid);
-      if (!on.has(cid)) continue;
+      if (!on.has(cid)) return [];
       try {
-        const res = await fetch(f.url, { redirect: "follow" });
+        const res = await fetch(f.url, { redirect: "follow", signal: AbortSignal.timeout(FEED_MS) });
         if (!res.ok) throw new Error(res.status === 404 ? "link not found (it may have been reset)" : "link returned " + res.status);
         const text = await res.text();
         if (!text.includes("BEGIN:VCALENDAR")) throw new Error("that link isn't a calendar file");
-        rows = rows.concat(parseIcs(text, from, to, cid));
-      } catch (err) {
-        errors.push(String((err as Error).message || err));
+        return parseIcs(text, from, to, cid);
+      } catch (e) {
+        const err = slow(e, "A calendar link"); errors.push(String((err as Error).message || err));
         handled.delete(cid); // keep old events rather than wiping them on a failed fetch
+        return [];
       }
-    }
+    }));
+    rows = rows.concat(...got);
   }
   try {
     const now = new Date().toISOString();
@@ -199,20 +206,22 @@ async function syncHousehold(hid: string) {
       household_id: hid, calendar_id: e.calendarId, event_id: e.key, title: e.title || "",
       starts_at: e.start, ends_at: e.end, all_day: !!e.allDay, location: e.location, updated_at: now,
     }));
-    for (let i = 0; i < out.length; i += 500) {
-      const { error } = await admin.from("events_cache").upsert(out.slice(i, i + 500), { onConflict: "household_id,calendar_id,event_id" });
+    const saved: any[] = [];
+    for (let i = 0; ; i += 1000) { // the database hands over at most 1,000 rows at a time
+      const { data, error } = await admin.from("events_cache").select("id, calendar_id, event_id, title, starts_at, ends_at, all_day, location").eq("household_id", hid).order("id").range(i, i + 999);
+      if (error) throw error;
+      saved.push(...(data || [])); if (!data || data.length < 1000) break;
+    }
+    const { write, remove: stale } = calendarChanges(out, saved, handled, { from, to });
+    for (let i = 0; i < write.length; i += 500) {
+      const { error } = await admin.from("events_cache").upsert(write.slice(i, i + 500), { onConflict: "household_id,calendar_id,event_id" });
       if (error) throw error;
     }
-    const keep = new Set(out.map((r: any) => r.calendar_id + "|" + r.event_id));
-    const { data: current } = await admin.from("events_cache")
-      .select("id, calendar_id, event_id").eq("household_id", hid)
-      .gte("starts_at", from.toISOString()).lt("starts_at", to.toISOString());
-    const stale = (current || []).filter((r: any) => handled.has(r.calendar_id) && !keep.has(r.calendar_id + "|" + r.event_id)).map((r: any) => r.id);
     for (let i = 0; i < stale.length; i += 200) await admin.from("events_cache").delete().in("id", stale.slice(i, i + 200));
     await admin.from("events_cache").delete().eq("household_id", hid).lt("ends_at", from.toISOString());
     const msg = errors.length ? errors.join("; ").slice(0, 300) : null;
     await admin.from("household_private").upsert({ household_id: hid, last_sync_at: now, last_sync_error: msg }, { onConflict: "household_id" });
-    return { household_id: hid, events: out.length, removed: stale.length, error: msg || undefined };
+    return { household_id: hid, events: out.length, changed: write.length, removed: stale.length, error: msg || undefined };
   } catch (err) {
     const msg = String((err as Error).message || err).slice(0, 300);
     await admin.from("household_private").upsert({ household_id: hid, last_sync_error: msg }, { onConflict: "household_id" });
@@ -231,12 +240,14 @@ Deno.serve(async (req) => {
     const { data: hp } = await admin.from("household_private").select("household_id").not("bridge_url", "is", null);
     const { data: fp } = await admin.from("calendar_feeds_private").select("household_id");
     const ids = new Set([...(hp || []), ...(fp || [])].map((h: any) => h.household_id));
-    const results = [];
     const mailTurn = new Date().getUTCMinutes() % 15 < 5;
-    for (const id of ids) {
-      results.push(await syncHousehold(id));
-      if (mailTurn) { const b = await getBridge(id); if (b) { try { await checkMail(id, b); } catch (_) { /* old bridge or Gmail not approved yet */ } } }
-    }
+    const results = await Promise.all([...ids].map(async (id) => { // each household on its own, so one can't delay another
+      try {
+        const r = await syncHousehold(id);
+        if (mailTurn) { const b = await getBridge(id); if (b) { try { await checkMail(id, b); } catch (_) { /* old bridge or Gmail not approved yet */ } } }
+        return r;
+      } catch (err) { return { household_id: id, error: String((err as Error).message || err).slice(0, 300) }; }
+    }));
     return json({ ok: true, results });
   }
 
@@ -269,7 +280,7 @@ Deno.serve(async (req) => {
     }
     for (const k of ["title", "start", "end", "location", "description", "repeat"]) if (body[k] !== undefined && body[k] !== null) p[k] = String(body[k]).slice(0, k === "description" ? 2000 : 500);
     if (body.allDay !== undefined) p.allDay = body.allDay ? "true" : "false";
-    try { await callBridge(b, p); } catch (err) { return json({ error: String((err as Error).message || err) }, 502); }
+    try { await callBridge(b, p, WRITE_MS); } catch (err) { return json({ error: String((err as Error).message || err) }, 502); }
     const r = await syncHousehold(hid);
     return json({ ok: true, sync: r });
   }

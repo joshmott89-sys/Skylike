@@ -2,12 +2,13 @@
 /* ============ boot ============ */
 async function start() {
   if (!S.hid) {
-    const {data} = await sb.from('memberships').select('household_id').limit(1);
+    const {data, error} = await sb.from('memberships').select('household_id').limit(1); S._loadFailed = !!error;
     if (data && data[0]) { S.hid = data[0].household_id; LS.set('hid', S.hid); }
   }
   if (!S.hid) { S.household = null; return render(); }
-  restoreSnap(); render();
+  restoreSnap(); if (S.household) { S.household = withMySettings(S.household); deepLink(); } render();
   try { const ok = await loadAll(); if (!ok) { S.household = null; return start(); } } catch (err) { console.error(err); }
+  if (!S.household) render();
   if (deviceKind() === 'phone' && !S._phoneHomeSet) { S._phoneHomeSet = true; const me = S.members.find(m => S.session && m.user_id === S.session.user.id); if (me && me.home_view !== 'family') { S.activeMember = me.id; S.view = me.home_view; } }
   subscribe(); heartbeat(); loadWeather(); keepAwake(); render(); idleTick();
   if (!LS.get('deviceSetup', 0)) { if (localStorage.getItem('skylike:deviceKind')) LS.set('deviceSetup', 1); else setTimeout(() => deviceSheet('kind'), 600); }
@@ -91,8 +92,11 @@ function startDemo() {
 
 if (DEMO) { startDemo(); }
 else sb.auth.onAuthStateChange((ev, session) => {
+  if (!session && ev !== 'SIGNED_OUT') session = storedSession(); // no signal to renew the sign-in: carry on with what's on this device
   const had = !!S.session; S.session = session;
   if (session && !had) start();
   if (!session) { S.household = null; render(); }
 });
-if (!DEMO) sb.auth.getSession().then(({data}) => { S.session = data.session; if (S.session) start(); else render(); });
+// The pass needs renewing, which takes a moment, or fails without signal: open with what's on this device meanwhile.
+if (!DEMO && !S.session && S.hid) { const s = storedSession(); if (s && s.expires_at * 1000 < Date.now() + 95e3) { S.session = s; start(); } }
+if (!DEMO) sb.auth.getSession().then(({data}) => { const had = !!S.session; S.session = data.session || storedSession(); if (!S.session) render(); else if (!had) start(); }); // whichever answers first starts the app, once

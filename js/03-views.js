@@ -154,7 +154,7 @@ function smartFill(f) {
   const r = parseEventText(inp.value, f.day && f.day.value), done = [];
   if (r.day && f.day) { f.day.value = r.day; done.push(fmtDay(r.day, {weekday: 'short', day: 'numeric', month: 'short'})); }
   if (r.all_day && f.allday) { f.allday.checked = true; const tm = f.querySelector('.evtimes'); if (tm) tm.hidden = true; done.push('all day'); }
-  if (r.start && f.start) { const toM = v => +v.slice(0, 2) * 60 + +v.slice(3, 5), dur = Math.max(15, (toM(f.end.value || '00:00') - toM(f.start.value || '00:00')) || 60); f.start.value = r.start; f.start.dataset.prev = r.start; f.end.value = r.end || (n => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'))(Math.min(1439, toM(r.start) + dur)); if (f.allday && f.allday.checked) { f.allday.checked = false; const tm = f.querySelector('.evtimes'); if (tm) tm.hidden = false; } done.push(fmtTime(new Date(zonedISO(f.day.value, r.start))) + (r.end ? '–' + fmtTime(new Date(zonedISO(f.day.value, r.end))) : '')); }
+  if (r.start && f.start) { const toM = v => +v.slice(0, 2) * 60 + +v.slice(3, 5), dur = Math.max(15, ((toM(f.end.value || '00:00') - toM(f.start.value || '00:00') + 1440) % 1440) || 60); f.start.value = r.start; f.start.dataset.prev = r.start; f.end.value = r.end || (n => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'))((toM(r.start) + dur) % 1440); if (f.allday && f.allday.checked) { f.allday.checked = false; const tm = f.querySelector('.evtimes'); if (tm) tm.hidden = false; } done.push(fmtTime(new Date(zonedISO(f.day.value, r.start))) + (r.end ? '–' + fmtTime(new Date(zonedISO(f.day.value, r.end))) : '')); }
   if (r.who && f.who) { const cal = f.calendar; if (cal && cal.value !== 'skylike' && [...cal.options].some(o => o.value === 'skylike') && !twoWayCals().length) cal.value = 'skylike';
     const w = f.querySelector('.evwho'); if (w) w.hidden = false; f.who.value = r.who.join(','); f.querySelectorAll('[data-act="who-tog"]').forEach(b => { const on = r.who.includes(b.dataset.m); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); done.push(andList(r.who.map(id => memberById(id).name))); }
   if (r.repeat && f.rep_on) { f.rep_on.checked = true; f.querySelector('.repbox').hidden = false; f.rep_freq.value = r.repeat.freq; f.querySelectorAll('[data-act="rep-freq"]').forEach(b => b.classList.toggle('on', b.dataset.v === r.repeat.freq));
@@ -162,7 +162,7 @@ function smartFill(f) {
     repRefresh(f); done.push(repeatText(Object.assign({}, r.repeat), f.day.value).toLowerCase()); }
   if (r.location && f.location && !f.location.value.trim()) { f.location.value = r.location; f.querySelectorAll('.locf .chip3').forEach(c => c.classList.toggle('on', normLoc(c.dataset.name) === normLoc(r.location))); done.push(r.location); }
   if (done.length && r.title) inp.value = r.title;
-  inp.dataset.parsed = inp.value;
+  inp.dataset.parsed = inp.value; endHint(f);
   const h = f.querySelector('.smarthint'); if (h) { h.hidden = !done.length; h.innerHTML = done.length ? icon('sparkle', 'xs') + ' Filled in: ' + esc(done.join(' · ')) : ''; }
 }
 /* After the quick fill, the AI reads the whole sentence and tidies the form: a short title, the right day and times,
@@ -185,6 +185,7 @@ async function aiTidyEvent(f, raw) {
   const allDay = !!e.all_day && !e.start;
   if (!touched.has('allday') && f.allday) { f.allday.checked = allDay; const tm = f.querySelector('.evtimes'); if (tm) tm.hidden = allDay; const lst = f.querySelector('.evlast'); if (lst) lst.hidden = !allDay; }
   if (!allDay && /^\d{2}:\d{2}$/.test(e.start || '')) { set('start', e.start); if (f.start) f.start.dataset.prev = e.start; const end = /^\d{2}:\d{2}$/.test(e.end || '') ? e.end : (m => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'))(+e.start.slice(0, 2) * 60 + +e.start.slice(3) + 60); set('end', end); done.push(fmtHM(e.start) + (e.end ? '–' + fmtHM(e.end) : '')); }
+  endHint(f);
   if (allDay && e.last_date && e.last_date > e.date && f.lastday && !touched.has('lastday')) f.lastday.value = e.last_date;
   if (set('location', String(e.location || '').slice(0, 120))) done.push(e.location);
   if (e.who && f.who && !touched.has('who')) { const m = S.members.find(x => x.name.toLowerCase() === String(e.who).toLowerCase()); if (m) { const w = f.querySelector('.evwho'); if (w) w.hidden = false; f.who.value = m.id; f.querySelectorAll('[data-act="who-tog"]').forEach(b => { const on = b.dataset.m === m.id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); done.push(m.name); } }
@@ -752,8 +753,8 @@ function evRow(e, big) {
 V.calendar = () => {
   const today = dayKey(new Date()), mode = S.calMode;
   if (!S.dayKey) S.dayKey = today;
-  const title = mode === 'day' || mode === 'people' ? (S.dayKey === today ? 'Today' : esc(fmtDay(S.dayKey, {weekday: 'long', day: 'numeric', month: 'long'}))) : mode === 'week' ? (w0 => { const w1 = addDaysKey(w0, 6), sameM = w0.slice(5, 7) === w1.slice(5, 7); return esc(`${fmtDay(w0, sameM ? {day: 'numeric'} : {day: 'numeric', month: 'short'})}–${fmtDay(w1, {day: 'numeric', month: 'short'})}`); })(addDaysKey(today, -((weekdayOfKey(today) + 6) % 7) + (S.calOffset || 0) * 7))
-    : (() => { const p = tzParts(new Date()); let y = p.y, m = p.m - 1 + (S.calOffset || 0); y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return esc(fmtDay(`${y}-${String(m + 1).padStart(2, '0')}-01`, {month: 'long', year: 'numeric'})); })();
+  const title = mode === 'day' || mode === 'people' ? (S.dayKey === today ? 'Today' : esc(fmtDay(S.dayKey, isPhone() ? {weekday: 'short', day: 'numeric', month: 'short'} : {weekday: 'long', day: 'numeric', month: 'long'}))) : mode === 'week' ? (w0 => { const w1 = addDaysKey(w0, 6), sameM = w0.slice(5, 7) === w1.slice(5, 7); return esc(`${fmtDay(w0, sameM ? {day: 'numeric'} : {day: 'numeric', month: 'short'})}–${fmtDay(w1, {day: 'numeric', month: 'short'})}`); })(addDaysKey(today, -((weekdayOfKey(today) + 6) % 7) + (S.calOffset || 0) * 7))
+    : (() => { const p = tzParts(new Date()); let y = p.y, m = p.m - 1 + (S.calOffset || 0); y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return esc(fmtDay(`${y}-${String(m + 1).padStart(2, '0')}-01`, {month: isPhone() ? 'short' : 'long', year: 'numeric'})); })();
   const head = `<h1 class="calhead"><span class="ct">${title}</span><span class="sp"></span>
     <span class="cnav"><button class="icon-btn" data-act="cal-shift" data-n="-1" aria-label="Previous">${icon('left')}</button><button class="btn soft" data-act="cal-shift" data-n="0">Today</button><button class="icon-btn" data-act="cal-shift" data-n="1" aria-label="Next">${icon('right')}</button></span>
     <span class="seg cseg">${[['day', 'Day'], ['week', 'Week'], ['month', 'Month']].concat([['people', 'People']]).map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-act="cal-mode" data-mode="${k}">${l}</button>`).join('')}</span>
@@ -835,7 +836,7 @@ V.lists = () => {
   if (isCalm()) {
     const more = isOpen('ltools:' + l.id), showDone = isOpen('ldone:' + l.id), sug = suggestionsFor(l), b = l.kind === 'grocery' ? LS.get('gbudget:' + l.id, null) : null;
     return `<div class="page calm"><h1>Lists<span class="sp"></span><button class="btn soft" data-act="new-list">${icon('plus')}New list</button></h1><div class="tabs">${tabs}</div>
-      <div class="panel"><form class="addbar" data-form="add-item" data-list="${l.id}"><input class="input" id="list-add" name="text" placeholder="Add to ${esc(l.name)}" autocomplete="off" maxlength="200">${micBtn('#list-add', true)}<button class="btn">${icon('plus')}Add</button></form>
+      <div class="panel"><form class="addbar" data-form="add-item" data-list="${l.id}"><input class="input" id="list-add" name="text" placeholder="${isPhone() && l.name.length > 12 ? 'Add an item' : 'Add to ' + esc(l.name)}" autocomplete="off" maxlength="200">${micBtn('#list-add', true)}<button class="btn" aria-label="Add">${icon('plus')}<span>Add</span></button></form>
         ${sug.length ? `<div class="quick" aria-label="Quick add">${sug.slice(0, 8).map(t => `<button class="qa" data-act="quick-add" data-list="${l.id}" data-text="${esc(t)}">${icon('plus')}<span>${esc(t)}</span></button>`).join('')}</div>` : ''}
         ${l.kind === 'grocery' && open.length ? `<button class="btn shopgo" data-act="shop-mode" data-list="${l.id}">${icon('bag')}I'm at the shops</button>` : ''}
         ${l.kind === 'grocery' && done.length ? `<button class="btn soft clearticked" data-act="clear-done" data-id="${l.id}">${icon('check')}Clear ${done.length} ticked</button>` : ''}
@@ -848,7 +849,7 @@ V.lists = () => {
   }
   return `<div class="page"><h1>Lists<span class="sp"></span><button class="btn soft" data-act="new-list">${icon('plus')}New list</button></h1>
     <div class="tabs">${tabs}</div>
-    <div class="panel"><form class="addbar" data-form="add-item" data-list="${l.id}"><input class="input" id="list-add" name="text" placeholder="Add to ${esc(l.name)}" autocomplete="off" maxlength="200">${micBtn('#list-add', true)}<button class="btn">${icon('plus')}Add</button></form>
+    <div class="panel"><form class="addbar" data-form="add-item" data-list="${l.id}"><input class="input" id="list-add" name="text" placeholder="${isPhone() && l.name.length > 12 ? 'Add an item' : 'Add to ' + esc(l.name)}" autocomplete="off" maxlength="200">${micBtn('#list-add', true)}<button class="btn" aria-label="Add">${icon('plus')}<span>Add</span></button></form>
       ${(sug => sug.length ? `<div class="quick" aria-label="Quick add">${sug.map(t => `<button class="qa" data-act="quick-add" data-list="${l.id}" data-text="${esc(t)}">${icon('plus')}<span>${esc(t)}</span></button>`).join('')}</div>` : '')(suggestionsFor(l))}
       ${l.kind === 'grocery' && open.length ? `<button class="btn shopgo" data-act="shop-mode" data-list="${l.id}">${icon('bag')}I'm at the shops <small>${open.length} item${open.length === 1 ? '' : 's'}, in aisle order</small></button>` : ''}
       ${l.kind === 'grocery' && done.length ? `<button class="btn soft clearticked" data-act="clear-done" data-id="${l.id}">${icon('check')}Clear ${done.length} ticked</button>` : ''}

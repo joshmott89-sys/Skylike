@@ -3,17 +3,18 @@
 const NAV = [['family','Home','home'],['kids','Kids','star'],['calendar','Calendar','cal'],['meals','Meals','meal'],['lists','Lists','list'],['house','House','family-home'],['notes','Notes','note'],['sitter','Sitter','sitter'],['settings','Settings','gear']];
 function railHTML() {
   const adults = S.members.filter(m => m.kind !== 'kid');
-  const sync = DEMO ? ['warn', 'Sample'] : !S.online ? ['bad', 'Offline'] : S.realtime === 'live' ? ['', 'Live'] : ['warn', S.realtime === 'lost' ? 'Retrying' : 'Linking'];
+  const wait = DEMO ? 0 : obMine().filter(o => o.late).length;
+  const sync = DEMO ? ['warn', 'Sample'] : wait ? ['warn', `${wait} to send`] : !S.online ? ['bad', 'Offline'] : S.realtime === 'live' ? ['', 'Live'] : ['warn', S.realtime === 'lost' ? 'Retrying' : 'Linking'];
   const kidsList = kids(), kidOn = S.view === 'kid' && memberById(S.activeMember);
   const faceBtn = m => `<button class="who ${S.activeMember === m.id ? 'on' : ''}" data-act="me" data-id="${m.id}" aria-pressed="${S.activeMember === m.id}" aria-label="${esc(m.name)}'s view">${avatar(m)}<span>${esc(m.name)}</span></button>`;
   const KNAV = [['kid', 'My day', 'star'], ['kid-stars', 'Rewards', 'gift'], ['kid-timer', 'Timer', 'timer']];
   return `<div class="faces">${adults.map(faceBtn).join('')}${kidsList.length ? `<i class="fdiv"></i><button class="who kidsbtn ${['kids', 'kid'].includes(S.view) ? 'on' : ''}" data-act="go" data-view="kids" aria-label="Kids">${liveRoutine() ? '<b class="kdot" aria-hidden="true"></b>' : ''}<span class="kstack">${kidsList.slice(0, 3).map(m => avatar(m)).join('')}</span><span>Kids</span></button>` : ''}</div>
-    ${kidOn ? KNAV.map(([v, l, ic]) => `<button class="navbtn kidnav ${v === 'kid' ? 'on' : ''}" data-act="${v === 'kid' ? 'go' : v}" data-view="kid" data-id="${kidOn.id}">${icon(ic)}${l}</button>`).join('') + `<span class="grow"></span><button class="navbtn" data-act="me" data-id="${kidOn.id}">${icon('home')}Grown-ups</button>` : NAV.filter(([v]) => !(v === 'kids' && kidsList.length)).map(([v, l, ic]) => `<button class="navbtn ${(S.view === v || (v === 'family' && ['focus','planner'].includes(S.view))) ? 'on' : ''}" data-act="go" data-view="${v}">${icon(ic)}${l}</button>`).join('') + '<span class="grow"></span>'}
+    ${kidOn ? KNAV.map(([v, l, ic]) => `<button class="navbtn kidnav ${v === 'kid' ? 'on' : ''}" data-act="${v === 'kid' ? 'go' : v}" data-view="kid" data-id="${kidOn.id}">${icon(ic)}${l}</button>`).join('') + `<span class="grow"></span><button class="navbtn" data-act="me" data-id="${kidOn.id}">${icon('home')}Grown-ups</button>` : NAV.filter(([v]) => !(v === 'kids' && kidsList.length) && (v !== 'house' || houseLive())).map(([v, l, ic]) => `<button class="navbtn ${(S.view === v || (v === 'family' && ['focus','planner'].includes(S.view))) ? 'on' : ''}" data-act="go" data-view="${v}">${icon(ic)}${l}</button>`).join('') + '<span class="grow"></span>'}
     <button class="syncdot ${sync[0]}" data-act="go" data-view="settings" data-tab="admin" title="${S.lastData ? 'Updated ' + ago((Date.now() - S.lastData) / 60e3) : ''}"><i></i>${sync[1]}</button>`;
 }
 function tabbarHTML() {
   const T = [['family','Today','home'],['calendar','Calendar','cal'],['lists','Lists','list'],['meals','Meals','meal'],['settings','More','gear']];
-  return T.map(([v, l, ic]) => `<button class="${S.view === v || (v === 'family' && ['focus','planner'].includes(S.view)) || (v === 'settings' && ['sitter', 'notes', 'kids', 'house'].includes(S.view)) || (v === 'meals' && S.view === 'spend') ? 'on' : ''}" data-act="go" data-view="${v}">${icon(ic)}${l}</button>`).join('');
+  return T.map(([v, l, ic]) => `<button class="${S.view === v || (v === 'family' && ['focus','planner'].includes(S.view)) || (v === 'settings' && ['sitter', 'notes', 'kids'].includes(S.view)) || (v === 'meals' && S.view === 'spend') ? 'on' : ''}" data-act="go" data-view="${v}">${icon(ic)}${l}</button>`).join('');
 }
 function renderRail() { const r = $('.rail'); if (!r) return; const h = railHTML(); if (r._h !== h) { r.innerHTML = h; r._h = h; } }
 // any touch or typing may change the page directly (drags, folds, toggles), so the next redraw always runs in full
@@ -52,6 +53,8 @@ function renderGate() {
     <p class="err" id="gate-err" role="alert"></p></div></div>`;
 }
 function renderOnboard() {
+  // this device belongs to a household but has no copy of it yet (or can't find out): don't offer to set up a new one
+  if (S.hid || S._loadFailed) { $('#app').innerHTML = `<div class="gate" style="grid-column:1/-1"><div class="card"><div class="logo" aria-hidden="true"></div><h1>${S._loadFailed ? 'No signal' : 'Opening'}</h1><p role="status">${S._loadFailed ? "Skylike can't reach the internet. It will open by itself when it's back." : 'Getting your week.'}</p></div></div>`; return; }
   const joinCode = new URLSearchParams(location.search).get('join'); if (joinCode && !S._onboard) S._onboard = 'join';
   const mode = S._onboard || 'choose';
   $('#app').innerHTML = `<div class="gate" style="grid-column:1/-1"><div class="card"><div class="logo" aria-hidden="true"></div>

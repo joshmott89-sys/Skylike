@@ -117,7 +117,7 @@ async function callTool(h: H, name: string, a: any) {
     const w = who(h, a.who), allDay = !isTime(a.start) || isDay(a.last_date);
     let sa: string, ea: string;
     if (allDay) { const last = isDay(a.last_date) && a.last_date > date ? a.last_date : date; sa = date + "T00:00:00Z"; ea = addDays(last, 1) + "T00:00:00Z"; }
-    else { sa = zoned(date, pad(a.start), h.tz); ea = isTime(a.end) ? zoned(date, pad(a.end), h.tz) : new Date(Date.parse(sa) + 3600e3).toISOString(); if (Date.parse(ea) <= Date.parse(sa)) ea = new Date(Date.parse(sa) + 3600e3).toISOString(); }
+    else { sa = zoned(date, pad(a.start), h.tz); ea = isTime(a.end) ? zoned(date, pad(a.end), h.tz) : new Date(Date.parse(sa) + 3600e3).toISOString(); if (Date.parse(ea) < Date.parse(sa)) ea = zoned(addDays(date, 1), pad(a.end), h.tz); else if (ea === sa) ea = new Date(Date.parse(sa) + 3600e3).toISOString(); } // an earlier end is after midnight
     const { error } = await admin.from("local_events").insert({ household_id: h.id, title, starts_at: sa, ends_at: ea, all_day: allDay, location: String(a.location || "").slice(0, 200) || null, notes: String(a.notes || "").slice(0, 1000) || null, member_id: w ? w.id : null, member_ids: w ? [w.id] : [] });
     if (error) return text("Couldn't add it: " + error.message, true);
     return text(`Added "${title}" on ${date}${allDay ? (isDay(a.last_date) && a.last_date > date ? " to " + a.last_date : " (all day)") : " at " + fmtTime(sa, h.tz)}${w ? " for " + w.name : ""}.${a.who && !w ? ` (No family member called ${a.who}, so it's for everyone.)` : ""}`);

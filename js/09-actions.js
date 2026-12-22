@@ -1,12 +1,40 @@
 // Skylike: actions. Part 9 of 11; all parts share one global scope and load in order (index.html).
 /* ----- actions ----- */
 async function saveSettings(patch, quiet) {
-  const next = Object.assign({}, S.household.settings || {}, patch);
+  const was = S.household.settings || {}, next = Object.assign({}, was, patch);
+  // kitchen forms hand back the built-in defaults too; those aren't changes, and sending them could undo another screen's
+  const from = patch.kitchen ? Object.assign({}, was, {kitchen: Object.assign({}, kset(), {lunchbox: lbox()})}) : was, ops = settingsDiff(from, Object.assign({}, next, patch.kitchen ? {kitchen: Object.assign({lunchbox: lbox()}, patch.kitchen)} : {}));
   S.household.settings = next; render();
-  const {error} = await sb.from('households').update({settings: next}).eq('id', S.hid);
-  if (error) toast("Couldn't save that. Check the connection."); else if (!quiet) toast('Saved');
+  if (DEMO || !ops.length) { if (!quiet) toast('Saved'); return; }
+  try { obAdd({kind: 'settings', ops}, false); } catch { return toast("Couldn't save that. This device is full."); }
+  const r = await obFlush(); if (obMine().some(o => o.kind === 'settings')) await obFlush(); // one that was already running may have missed this change
+  if (r && r.lost) return; if (!quiet && !obMine().length) toast('Saved');
 }
+/* Remove rows straight away, with Undo. Undo puts the same rows back (same ids), here and on every other screen. */
+async function removeRows(table, ids, msg) {
+  const key = KEY_OF[table], gone = S[key].filter(r => ids.includes(r.id)); if (!gone.length) return;
+  S[key] = S[key].filter(r => !ids.includes(r.id)); render();
+  const done = db(sb.from(table).delete().in('id', gone.map(r => r.id)));
+  toastUndo(msg, async () => {
+    const back = gone.filter(r => !S[key].some(x => x.id === r.id)); S[key] = S[key].concat(back); sortRows(key); render(); await done;
+    // a to-do given to someone goes back ticked, then unticked, so they don't get a second "for you" notification
+    const quiet = table === 'list_items' ? back.filter(r => r.assignee && !r.done).map(r => r.id) : [];
+    const ok = await db(sb.from(table).insert(back.map(r => quiet.includes(r.id) ? Object.assign({}, r, {done: true}) : r), {defaultToNull: false}), "Couldn't bring that back. Check the connection.");
+    if (ok && quiet.length) await db(sb.from(table).update({done: false}).in('id', quiet));
+  });
+  return done;
+}
+function sortRows(key) {
+  if (key === 'items') S.items.sort((a, b) => a.sort - b.sort);
+  if (key === 'notes') S.notes.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  if (key === 'pantry') S.pantry.sort((a, b) => a.name.localeCompare(b.name));
+  if (key === 'rewards') S.rewards.sort((a, b) => a.cost - b.cost);
+}
+const quoteName = t => { t = String(t || '').trim(); return '“' + (t.length > 28 ? t.slice(0, 27).trim() + '…' : t) + '”'; };
 async function db(op, msg) { const {error} = await op; if (error) { console.error(error); toast(msg || "Couldn't save that. Check the connection."); return false; } return true; }
+
+// which fridge and pantry items each cooked meal marked low (kept on this device, last 40 meals)
+const cookedMarks = () => Object.fromEntries(Object.entries(LS.get('cooked', {})).slice(-40));
 
 const A = {
   async 'forget-device'(el) { S.devices = S.devices.filter(d => d.id !== el.dataset.id); render(); await db(sb.from('devices').delete().eq('id', el.dataset.id)); },
@@ -124,7 +152,7 @@ const A = {
   },
   'lunch-open'(el) { lunchSheet(el.dataset.k); },
   'lunch-faves'() { favesSheet(); },
-  async 'shop-finish'(el) { A['shop-exit'](); await A['clear-done']({dataset: {id: el.dataset.list}}); toast(pv('shop')); },
+  async 'shop-finish'(el) { A['shop-exit'](); toast(pv('shop')); await A['clear-done']({dataset: {id: el.dataset.list}}); },
   'push-on'() { pushEnable(); },
   'push-test'() { pushTest(); },
   'push-recheck'() { S._push = null; render(); },
@@ -227,7 +255,7 @@ const A = {
       ${todo ? `<div class="lbl" style="margin-top:12px">For</div><input type="hidden" name="who" value="${it.assignee || ''}"><div class="chips2"><button type="button" class="chip2 ${!it.assignee ? 'on' : ''}" data-act="item-who" data-m="">Anyone</button>${S.members.filter(m => m.kind !== 'kid').map(m => `<button type="button" class="chip2 ${it.assignee === m.id ? 'on' : ''}" data-act="item-who" data-m="${m.id}">${avatar(m)}${esc(m.name)}</button>`).join('')}</div>` : ''}
       <div class="row" style="margin-top:16px"><button class="btn">Save</button><span class="grow"></span><button type="button" class="btn ghost" data-act="item-del-edit" data-id="${it.id}">${icon('trash')}Delete</button></div></form>`); },
   'item-who'(el) { const f = el.closest('form'); f.who.value = el.dataset.m; f.querySelectorAll('[data-act="item-who"]').forEach(b => b.classList.toggle('on', b === el)); },
-  async 'item-del-edit'(el) { const id = el.dataset.id; S.items = S.items.filter(i => i.id !== id); closeSheet(); render(); toast('Deleted'); if (!DEMO) await db(sb.from('list_items').delete().eq('id', id)); },
+  async 'item-del-edit'(el) { closeSheet(); await A['del-item'](el); },
   'calm-set'(el) { LS.set('calm', el.dataset.v); render(); },
   fold(el) { S.fold = S.fold || {}; S.fold[el.dataset.k] = !S.fold[el.dataset.k]; render(); },
   async feedback() { S._fb = null; feedbackSheet(); if (!DEMO) { const {data} = await sb.from('feedback').select('body,status,created_at').eq('household_id', S.hid).eq('user_id', S.session ? S.session.user.id : null).order('created_at', {ascending: false}).limit(5); S._fbMine = data || []; if (document.querySelector('#fb-body')) feedbackSheet(); } },
@@ -266,11 +294,15 @@ const A = {
   async 'meal-need'(el) { const m = mealOn(el.dataset.k); if (!m) return; const n = await groceryAdd((m.ingredients || []).filter(x => !haveIt(x.name)).map(x => x.name)); closeSheet(); toast(n ? `Added ${n} to Groceries` : 'You have everything for this one.'); },
   async 'meal-cooked'(el) {
     const m = mealOn(el.dataset.k); if (!m) return; m.cooked = !m.cooked;
-    if (m.cooked) { // fresh things used up come off; dry goods stay but may run low
-      const used = S.pantry.filter(p => (m.ingredients || []).some(x => { const a = normFood(x.name), b = normFood(p.name); return a && b && (a.includes(b) || b.includes(a)); }));
-      const gone = used.filter(p => p.place !== 'pantry'), lowNow = used.filter(p => p.place === 'pantry');
-      S.pantry = S.pantry.filter(p => !gone.includes(p)); lowNow.forEach(p => p.low = true);
-      if (gone.length) db(sb.from('pantry').delete().in('id', gone.map(p => p.id))); if (lowNow.length) db(sb.from('pantry').update({low: true}).in('id', lowNow.map(p => p.id)));
+    // Pancakes don't use all the milk: what went in is marked low, never taken off. Unticking puts back what this changed.
+    if (m.cooked) {
+      const used = S.pantry.filter(p => !p.leftover && !p.low && !p.out && (m.ingredients || []).some(x => { const a = normFood(x.name), b = normFood(p.name); return a && b && (a.includes(b) || b.includes(a)); }));
+      used.forEach(p => { p.low = true; }); LS.set('cooked', Object.assign({}, cookedMarks(), {[m.id]: used.map(p => p.id)}));
+      if (used.length) db(sb.from('pantry').update({low: true}).in('id', used.map(p => p.id)));
+    } else {
+      const marks = cookedMarks(), back = S.pantry.filter(p => (marks[m.id] || []).includes(p.id) && p.low && !p.out);
+      back.forEach(p => { p.low = false; }); delete marks[m.id]; LS.set('cooked', marks);
+      if (back.length) db(sb.from('pantry').update({low: false}).in('id', back.map(p => p.id)));
     }
     closeSheet(); render(); await db(sb.from('meals').update({cooked: m.cooked}).eq('id', m.id));
     const rec = recipeOfMeal(m) || recipeMatch(m.title); // keep count of how often each family recipe gets made
@@ -298,8 +330,8 @@ const A = {
       <div class="scanpick"><label class="btn">${icon('camera')} Take a photo<input type="file" accept="image/*" capture="environment" data-change="pantry-photo" data-place="${pl}" hidden></label>
       <label class="btn ghost">Choose from photos<input type="file" accept="image/*" multiple data-change="pantry-photo" data-place="${pl}" hidden></label></div>`, {focus: false}); },
   'pantry-clear'(el) { const pl = el.dataset.place, n = S.pantry.filter(p => p.place === pl).length; if (!n) return; sheet(`<h2>Clear the ${pl}?</h2><p class="help">Removes all ${n} item${n === 1 ? '' : 's'} listed in the ${pl}, e.g. after a clean-out. You can scan it again after.</p><div class="row"><button class="btn" data-act="pantry-clear-yes" data-place="${pl}">Clear ${pl}</button><button class="btn ghost" data-act="close-sheet">Cancel</button></div>`); },
-  async 'pantry-clear-yes'(el) { const pl = el.dataset.place, ids = S.pantry.filter(p => p.place === pl).map(p => p.id); S.pantry = S.pantry.filter(p => p.place !== pl); closeSheet(); render(); await db(sb.from('pantry').delete().in('id', ids)); toast(`Cleared the ${pl}`); },
-  async 'snap-remove'() { const ids = [...document.querySelectorAll('#snap-miss input:checked')].map(i => i.value); closeSheet(); if (!ids.length) return; S.pantry = S.pantry.filter(p => !ids.includes(p.id)); render(); await db(sb.from('pantry').delete().in('id', ids)); toast(`Removed ${ids.length}`); },
+  async 'pantry-clear-yes'(el) { const pl = el.dataset.place, ids = S.pantry.filter(p => p.place === pl).map(p => p.id); closeSheet(); await removeRows('pantry', ids, `Cleared the ${pl}`); },
+  async 'snap-remove'() { const ids = [...document.querySelectorAll('#snap-miss input:checked')].map(i => i.value); closeSheet(); if (ids.length) await removeRows('pantry', ids, `Removed ${ids.length}`); },
   async 'meal-del'(el) { const m = mealOn(el.dataset.k); if (!m) return; S.meals = S.meals.filter(x => x.id !== m.id); closeSheet(); render(); await db(sb.from('meals').delete().eq('id', m.id)); },
   async 'pantry-low'(el) { const p = S.pantry.find(x => x.id === el.dataset.id); if (!p) return; // fine → low → out → fine
     if (p.out) { p.out = false; p.low = false; } else if (p.low) p.out = true; else p.low = true;
@@ -385,8 +417,8 @@ const A = {
     const row = {id: uid(), household_id: S.hid, list_id: listId, text, added_by: (meMember() || {}).id || null, sort: Date.now() / 1000, done: false, created_at: new Date().toISOString()};
     S.items.push(row); render(); await db(sb.from('list_items').insert(row));
   },
-  async 'del-item'(el) { S.items = S.items.filter(i => i.id !== el.dataset.id); render(); await db(sb.from('list_items').delete().eq('id', el.dataset.id)); },
-  async 'clear-done'(el) { const ids = S.items.filter(i => i.list_id === el.dataset.id && i.done).map(i => i.id); S.items = S.items.filter(i => !ids.includes(i.id)); render(); await db(sb.from('list_items').delete().in('id', ids)); },
+  async 'del-item'(el) { const it = S.items.find(i => i.id === el.dataset.id); if (it) await removeRows('list_items', [it.id], `Removed ${quoteName(it.text)}`); },
+  async 'clear-done'(el) { const ids = S.items.filter(i => i.list_id === el.dataset.id && i.done).map(i => i.id); await removeRows('list_items', ids, `Cleared ${ids.length} ticked`); },
   'pick-list'(el) { S.listId = el.dataset.id; render(); },
   'new-list'() { sheet(`<h2>New list</h2><form data-form="new-list"><input class="input" name="name" placeholder="e.g. Bunnings, Packing for camp" required maxlength="60"><div class="row" style="margin-top:14px"><span class="grow"></span><button type="button" class="btn soft" data-act="close-sheet">Cancel</button><button class="btn">Create</button></div></form>`); },
   async 'del-list'(el) { if (!confirm('Delete this list and everything on it?')) return; S.lists = S.lists.filter(l => l.id !== el.dataset.id); S.listId = null; render(); await db(sb.from('lists').delete().eq('id', el.dataset.id)); },
@@ -395,13 +427,13 @@ const A = {
   'cap-kind'(el) { el.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); const f = el.closest('form'); f.kind.value = el.dataset.kind; f.querySelector('[data-swatches]').hidden = el.dataset.kind !== 'note'; },
   'note-colour'(el) { el.parentElement.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b === el)); el.closest('form').color.value = el.dataset.c; el.closest('form').querySelectorAll('.fp').forEach(b => b.style.setProperty('--c', el.dataset.c)); },
   'pick-colour'(el) { el.parentElement.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b === el)); el.closest('form').color.value = el.dataset.c; },
-  async 'del-note'(el) { S.notes = S.notes.filter(n => n.id !== el.dataset.id); render(); await db(sb.from('notes').delete().eq('id', el.dataset.id)); },
+  async 'del-note'(el) { await removeRows('notes', [el.dataset.id], 'Note removed'); },
   'ppl-pick'(el) { S.pplPick = el.dataset.m; render(); },
   'cal-mode'(el) { S.calMode = el.dataset.mode; S.calOffset = 0; if (S.calMode === 'day' || S.calMode === 'people') S.dayKey = dayKey(new Date()); LS.set('calMode', S.calMode); render(); },
   'cal-shift'(el) { const n = +el.dataset.n; if (S.calMode === 'day' || S.calMode === 'people') S.dayKey = n === 0 ? dayKey(new Date()) : addDaysKey(S.dayKey || dayKey(new Date()), n); else S.calOffset = n === 0 ? 0 : S.calOffset + n; render(); },
   'open-day'(el) { S.dayKey = el.dataset.k; S.calMode = 'day'; LS.set('calMode', 'day'); render(); },
   'open-event'(el) { const e = evById(el.dataset.id); if (!e) return; const m = eventMember(e);
-    sheet(`<h2>${esc(e.title || 'Busy')}</h2><p style="font-size:20px;font-weight:650;margin:0 0 6px">${e.all_day ? 'All day' : esc(fmtTime(new Date(e.starts_at))) + ' – ' + esc(fmtTime(new Date(e.ends_at)))}</p>${e.location ? `<p class="help" style="color:var(--ink-2)">${esc(e.location)}</p>` : ''}${eventMembers(e).length ? `<p class="row evwhos">${eventMembers(e).map(x => `<span class="row" style="gap:6px">${avatar(x)} ${esc(x.name)}</span>`).join('')}</p>` : ''}${e.notes ? `<p class="help" style="white-space:pre-line">${esc(e.notes)}</p>` : ''}${e.series ? `<p class="lbl">${icon('repeat', 'xs')} ${esc(repeatText(e.row.repeat, startKeyOf(e.row)))}</p>` : ''}${e.local ? '<p class="lbl">Only in Skylike</p>' : ''}${S.members.length ? `<div class="evppl"><div class="lbl">Who's it for <span class="hint">tap one or more</span></div><div class="chips2">${S.members.map(x => { const on = eventMembers(e).some(y => y.id === x.id); return `<button class="chip2 ${on ? 'on' : ''}" aria-pressed="${on}" data-act="ev-for" data-id="${e.id}" data-m="${x.id}">${avatar(x)}${esc(x.name)}</button>`; }).join('')}<button class="chip2 ${!eventMembers(e).length ? 'on' : ''}" data-act="ev-for" data-id="${e.id}" data-m="">${icon('family', 'xs')} Everyone</button></div>
+    sheet(`<h2>${esc(e.title || 'Busy')}</h2><p style="font-size:20px;font-weight:650;margin:0 0 6px">${e.all_day ? 'All day' : daysLong(e) > 1 ? [e.starts_at, e.ends_at].map(t => esc(fmtDay(dayKey(new Date(t)), {weekday: 'short', day: 'numeric', month: 'short'}) + ', ' + fmtTime(new Date(t)))).join(' – ') : esc(fmtTime(new Date(e.starts_at))) + ' – ' + esc(fmtTime(new Date(e.ends_at)))}</p>${e.location ? `<p class="help" style="color:var(--ink-2)">${esc(e.location)}</p>` : ''}${eventMembers(e).length ? `<p class="row evwhos">${eventMembers(e).map(x => `<span class="row" style="gap:6px">${avatar(x)} ${esc(x.name)}</span>`).join('')}</p>` : ''}${e.notes ? `<p class="help" style="white-space:pre-line">${esc(e.notes)}</p>` : ''}${e.series ? `<p class="lbl">${icon('repeat', 'xs')} ${esc(repeatText(e.row.repeat, startKeyOf(e.row)))}</p>` : ''}${e.local ? '<p class="lbl">Only in Skylike</p>' : ''}${S.members.length ? `<div class="evppl"><div class="lbl">Who's it for <span class="hint">tap one or more</span></div><div class="chips2">${S.members.map(x => { const on = eventMembers(e).some(y => y.id === x.id); return `<button class="chip2 ${on ? 'on' : ''}" aria-pressed="${on}" data-act="ev-for" data-id="${e.id}" data-m="${x.id}">${avatar(x)}${esc(x.name)}</button>`; }).join('')}<button class="chip2 ${!eventMembers(e).length ? 'on' : ''}" data-act="ev-for" data-id="${e.id}" data-m="">${icon('family', 'xs')} Everyone</button></div>
       ${e.all_day ? '' : `<div class="lbl" style="margin-top:10px">Who's taking them</div><div class="chips2">${S.members.filter(x => x.kind !== 'kid').map(x => `<button class="chip2 ${(takerOf(e) || {}).id === x.id ? 'on' : ''}" data-act="ev-taker" data-id="${e.id}" data-m="${x.id}">${icon('car', 'xs')} ${avatar(x)}${esc(x.name)}</button>`).join('')}${takerOf(e) ? `<button class="chip2" data-act="ev-taker" data-id="${e.id}" data-m="">Nobody</button>` : ''}</div>`}</div>` : ''}${canEdit(e) ? `<div class="row" style="margin-top:10px"><button class="btn" data-act="ev-edit" data-id="${e.id}">${icon('edit')}Edit</button><button class="btn ghost" data-act="ev-del" data-id="${e.id}">Delete</button><button class="btn ghost" data-act="close-sheet">Close</button></div>` : `<p class="help" style="color:var(--ink-3)">${twoWayCals().length ? 'This calendar is a read-only link, so change it in Google Calendar.' : 'To edit events here, connect two-way editing in Settings → Calendar.'}</p><button class="btn" data-act="close-sheet">Close</button>`}`); },
   'ev-add'(el) { eventForm(null, el.dataset.k); },
   'ev-setup'() { closeSheet(); A.go({dataset: {view: 'settings', tab: 'calendar'}}); },
@@ -412,14 +444,19 @@ const A = {
   async 'ev-del-go'(el) { if (String(el.dataset.id).startsWith('L-')) { const rid = el.dataset.id.slice(2).replace(/@.*$/, ''), row = S.localEvents.find(r => r.id === rid); S.localEvents = S.localEvents.filter(r => r.id !== rid); closeSheet(); render(); if (DEMO) return; const {error} = await sb.from('local_events').delete().eq('id', rid); if (error) { if (row) S.localEvents.push(row); render(); return toast("Couldn't delete it. Try again."); } return toast('Deleted'); }
     const i = S.events.findIndex(x => x.id === el.dataset.id); if (i < 0) return; const [e] = S.events.splice(i, 1); closeSheet(); render(); calWrite({action: 'delete', id: e.id}, () => S.events.splice(i, 0, e)); },
   'edit-member'(el) { memberSheet(el.dataset.id); },
-  async 'del-row'(el) { if (el.dataset.table === 'members' && !confirm('Remove this person?')) return; const t = el.dataset.table, key = KEY_OF[t]; S[key] = S[key].filter(r => r.id !== el.dataset.id); closeSheet(); render(); await db(sb.from(t).delete().eq('id', el.dataset.id)); },
+  async 'del-row'(el) { if (el.dataset.table === 'members' && !confirm('Remove this person?')) return; const t = el.dataset.table, key = KEY_OF[t], row = S[key].find(r => r.id === el.dataset.id); closeSheet();
+    if (t !== 'members') return row && removeRows(t, [row.id], `Removed ${quoteName(row.name || row.title || 'that')}`);
+    S[key] = S[key].filter(r => r.id !== el.dataset.id); render(); await db(sb.from(t).delete().eq('id', el.dataset.id)); },
   async 'toggle-setting'(el) { const k = el.dataset.key; await saveSettings({[k]: !settings()[k]}); },
   async 'toggle-saver'(el) { const s = settings().saver; await saveSettings({saver: Object.assign({}, s, {on: !s.on})}); },
   'use-location'() {
     if (!navigator.geolocation) return toast("This device can't share its location.");
     navigator.geolocation.getCurrentPosition(async p => { await saveSettings({location: Object.assign({}, settings().location, {lat: +p.coords.latitude.toFixed(4), lon: +p.coords.longitude.toFixed(4), name: 'Home', at: new Date().toISOString()})}); travelTried.clear(); loadWeather(); computeTravel(); toast('Home saved. Weather and driving times now use it.'); }, () => toast('Location was not allowed.'));
   },
-  async 'sign-out'() { await sb.auth.signOut(); LS.set('hid', null); location.reload(); },
+  async 'sign-out'() {
+    if (obMine().length) await obFlush();
+    if (obMine().length && !confirm('Some changes made without signal haven\'t been sent yet. Sign out and lose them?')) return;
+    await sb.auth.signOut(); try { localStorage.removeItem(OB_KEY); localStorage.removeItem('skylike:snap:' + S.hid); } catch {} LS.set('hid', null); location.reload(); },
   onboard(el) { S._onboard = el.dataset.mode; renderOnboard(); },
   'otp-back'() { S._otpEmail = null; renderGate(); },
   'copy-script'() {
